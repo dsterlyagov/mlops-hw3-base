@@ -1,0 +1,18 @@
+{
+  "profile": "candidate",
+  "agent_config": "configs/nimbusdesk-kimi-eval-candidate.yml",
+  "model": "kimi-k3",
+  "reasoning_effort": "low",
+  "limits": {
+    "timeout_seconds": 120
+  },
+  "retrieval_k": 4,
+  "restricted_documents": true,
+  "transport": "/chat/stream",
+  "pricing_currency": "USD",
+  "pricing_note": "Rates supplied by operator in EMPATH_LLM_PRICING; runtime records them; check provider invoice independently.",
+  "temperature": null,
+  "seed": null,
+  "llm_timeout_seconds": 90,
+  "worker_timeout_seconds": 150
+}

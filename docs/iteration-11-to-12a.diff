@@ -1,0 +1,492 @@
+--- /dev/null
++++ b/.dockerignore
+@@ -0,0 +1,13 @@
++.git
++.env
++.env.*
++.venv
++**/__pycache__
++**/*.pyc
++**/*.sqlite3*
++.pytest_cache
++.ruff_cache
++**/*.egg-info
++build
++dist
++*.zip
+--- a/.env.example
++++ b/.env.example
+@@ -28,3 +28,9 @@
+ NIMBUS_URL=http://127.0.0.1:8001
+ # NIMBUS_DB=/absolute/path/to/nimbus.sqlite3
+ # NIMBUS_LOST_RESPONSE=1  # test only: 503 after each new successful commit
++
++# Compose overrides host DSN and Nimbus URL. Keep password URL-safe (letters/digits/_/-).
++POSTGRES_PASSWORD=empath_local
++EMPATH_CONFIG=configs/nimbusdesk.yml
++# Explicit opt-in: allow synthetic tenant/operator documents to embedding provider.
++EMPATH_INCLUDE_RESTRICTED=0
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -89,3 +89,10 @@
+ - ASGI latency/TTFT, journal and retrieval spans, model/tool callback lifecycle and reported usage.
+ - Metadata-only export; pricing explicitly unavailable pending tariff configuration.
+ - Three new telemetry tests; real graph/export end-to-end still pending.
++
++## 0.13.0 — Iteration 12a: Deployment & Integration
++- Shared non-root Docker image, explicit lock bootstrap, Compose stack with seed dependency and readiness.
++- Separate disposable pgvector test service, Docker-based make test; local commands retained.
++- Health reports provider metadata separately; no paid inference probes.
++- Local-generation NimbusDesk profile, named persistent volumes, explicit destructive clean.
++- 108 local tests passed, 9 skipped; Docker and uv.lock not verified (network timeout).
+--- /dev/null
++++ b/Dockerfile
+@@ -0,0 +1,34 @@
++# syntax=docker/dockerfile:1
++FROM python:3.13.5-slim-bookworm AS base
++COPY --from=ghcr.io/astral-sh/uv:0.10.0 /uv /uvx /bin/
++WORKDIR /app
++ENV UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1 PYTHONUNBUFFERED=1 PATH=/app/.venv/bin:$PATH
++
++# Explicit bootstrap: export a real lockfile, never silently resolve on startup.
++FROM base AS lock-builder
++COPY pyproject.toml ./
++RUN uv lock
++FROM scratch AS lock-export
++COPY --from=lock-builder /app/uv.lock /uv.lock
++
++FROM base AS runtime
++COPY pyproject.toml uv.lock ./
++RUN uv sync --locked --no-dev --no-install-project
++COPY src/ src/
++COPY configs/ configs/
++COPY prompts/ prompts/
++COPY skills/ skills/
++COPY data/ data/
++COPY README.md ./
++RUN uv sync --locked --no-dev && groupadd -g 10001 empath && useradd -u 10001 -g 10001 -m empath && mkdir -p /var/lib/nimbusdesk && chown 10001:10001 /var/lib/nimbusdesk
++USER 10001:10001
++CMD ["uvicorn", "empath.api:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
++
++FROM runtime AS test
++USER root
++RUN uv sync --locked
++COPY tests/ tests/
++USER 10001:10001
++CMD ["pytest", "-q", "-rs", "-p", "no:cacheprovider"]
++
++FROM runtime AS production
+--- a/Makefile
++++ b/Makefile
+@@ -12,7 +12,7 @@
+ format:
+ 	uv run --locked ruff format .
+ 
+-test:
++test-local:
+ 	uv run --locked pytest
+ 
+ run:
+@@ -31,7 +31,7 @@
+ 
+ RAG_CONFIG ?= configs/rag.yml
+ .PHONY: seed
+-seed:
++seed-local:
+ 	uv run --locked python -m empath.rag --config $(RAG_CONFIG) $(SEED_FLAGS)
+ 
+ .PHONY: trace-up
+@@ -41,3 +41,40 @@
+ .PHONY: nimbus-up
+ nimbus-up:
+ 	uv run --locked uvicorn empath.apps.nimbusdesk.service:app --host 127.0.0.1 --port 8001
++
++.PHONY: lock ensure-lock up down health logs restart seed test test-local seed-local clean
++lock:
++	docker build --target lock-export --output type=local,dest=. .
++
++ensure-lock:
++	@test -f uv.lock || $(MAKE) lock
++
++up: ensure-lock
++	docker compose build empath
++	docker compose up -d --wait --wait-timeout 300
++
++health:
++	docker compose exec -T empath python -m empath.deployment health
++
++seed: ensure-lock
++	docker compose build seed
++	docker compose up -d --wait postgres
++	docker compose run --rm seed
++
++down:
++	docker compose --profile test down
++
++logs:
++	docker compose logs -f
++
++restart:
++	docker compose restart empath nimbusdesk
++
++test: ensure-lock
++	docker compose --profile test build tests
++	docker compose --profile test up -d --wait test-db
++	docker compose --profile test run --rm tests
++
++clean:
++	@test "$(CONFIRM)" = "yes" || (echo 'Destroys this project volumes. Use make clean CONFIRM=yes'; exit 1)
++	docker compose --profile test down --volumes --remove-orphans
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,43 @@
++# Empath — Iteration 12a (0.13.0): Deployment & Integration
++
++## Docker Compose — current instructions (supersede all inherited instructions)
++
++Requirements: Docker Engine/Desktop with Compose v2, BuildKit, make and network access to image registries/PyPI. No host Python or uv needed. Use synthetic teaching data; loopback-only HTTP, no production TLS. Model must support streaming and tool calling; use a suitable context window (start with >=32k tokens, verify against actual prompt size). Configure independent embeddings with the selected dimensions.
++
++```bash
++cp .env.example .env
++```
++
++Edit `.env`: set `LLM_MODEL`, `OPENAI_API_KEY`, `EMBEDDING_MODEL`, `POSTGRES_PASSWORD` (URL-safe letters/digits/_/-), and `EMPATH_AUTH_TOKENS` (JSON mapping random >=24-character opaque tokens to identities from data/service_state.json). Generate tokens e.g. `openssl rand -hex 32`. Example identity alice / aurora / user. Do not commit actual tokens. Set `EMPATH_INCLUDE_RESTRICTED=1` only if you permit sending the synthetic restricted corpus to the configured embedding provider. Default is public only. The cloud profile also sends retrieved personal facts to the LLM; do not use real sensitive data in this demo.
++
++```bash
++make up
++make health
++```
++
++`make up` creates a real uv.lock using a Docker BuildKit export if absent, builds the shared image and waits for services. This release has no uv.lock because PyPI access timed out during preparation. The first build therefore needs internet and resolves dependencies once; retain/commit the generated lock for subsequent reproducible builds. Inspect it and run tests before accepting it. `make lock` explicitly regenerates it; ordinary builds use `uv sync --locked`. Direct `docker compose up -d --build --wait` requires a generated lock first. Image tags pin Python/uv/Jaeger versions; pgvector:pg17 is a mutable major tag, not a digest pin. No container build was executed here.
++
++Endpoints: http://127.0.0.1:8000/docs, http://127.0.0.1:8000/health, http://127.0.0.1:16686. PostgreSQL host port 5433 is retained for local development; inside Docker use postgres:5432. NimbusDesk is private (nimbusdesk:8001). `make health` checks the API, database/index compatibility, NimbusDesk and Jaeger UI, and reports `llm_metadata` separately (model GET metadata only, not proof of inference or tool calling; some compatible providers do not implement this endpoint). Failure of model metadata alone does not set a nonzero exit code. Health is not an end-to-end evaluation. Jaeger data is ephemeral.
++
++```bash
++export EMPATH_TOKEN=YOUR_TOKEN_FROM_ENV
++curl -fsS -X POST http://127.0.0.1:8000/chat \
++  -H "Authorization: Bearer $EMPATH_TOKEN" \
++  -H 'Content-Type: application/json' \
++  -d '{"prompt":"Какой у нас тариф?"}'
++make test  # containerized tests, separate disposable test-db, no paid calls
++make seed  # idempotent reindex, does not touch tickets
++make down  # preserves both application volumes
++```
++
++`make logs`, `make restart`, `make health` manage the running stack. `make clean CONFIRM=yes` destroys this Compose project's volumes (dialog history, memory, journal, index, proposals and tickets); do not use for upgrades. The Compose project is now explicitly named `empath`: volumes from old directory-derived project names are not automatically migrated. Back up and restore/migrate them deliberately before changing the project name. Changing POSTGRES_PASSWORD after initialization does not change the existing database password. Use a backup before updating images. Do not run multiple Empath replicas/workers until distributed guards exist.
++
++Local model: set `EMPATH_CONFIG=configs/nimbusdesk-local.yml`, `LOCAL_MODEL`, `LOCAL_LLM_URL` (e.g. remote RunPod endpoint or `http://host.docker.internal:8080/v1` on Docker Desktop), `LOCAL_LLM_API_KEY`; embeddings remain independent and cloud-configured in that profile. For Linux host-local endpoints add a host-gateway mapping or use a routable address. GPU inference is external, no GPU required for Empath itself. `make seed-local`, `make test-local`, `make serve` and `make nimbus-up` retain the host development flow (requires uv, configured host DSN and lock). `make eval` and `make load` are planned for 12b, not implemented here.
++
++Verified locally: 108 passed, 9 skipped (Python 3.13.5); no Docker daemon/CLI, no real SDK/DB integration or LLM calls. See docs/TESTING.md.
++
++## Historical local-development instructions (not current Compose commands)
++
+ # Empath — Iteration 11 (0.12.0)
+ 
+ ## NimbusDesk local demo
+--- a/compose.yml
++++ b/compose.yml
+@@ -1,23 +1,104 @@
++name: empath
++x-app: &app
++  image: empath:0.13.0
++  build:
++    context: .
++    target: production
++  init: true
++  security_opt: ["no-new-privileges:true"]
++  cap_drop: [ALL]
++x-db: &db
++  EMPATH_DATABASE_URL: postgresql://empath:${POSTGRES_PASSWORD:-empath_local}@postgres:5432/empath
+ services:
+   postgres:
+     image: pgvector/pgvector:pg17
+     environment:
+       POSTGRES_USER: empath
+-      POSTGRES_PASSWORD: empath_local
++      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-empath_local}
+       POSTGRES_DB: empath
+-    ports:
+-      - "127.0.0.1:5433:5432"
+-    volumes:
+-      - empath_db:/var/lib/postgresql/data
++    ports: ["127.0.0.1:5433:5432"]
++    volumes: ["empath_db:/var/lib/postgresql/data"]
+     healthcheck:
+-      test: ["CMD-SHELL", "pg_isready -U empath -d empath"]
++      test: [CMD-SHELL, "pg_isready -U empath -d empath"]
+       interval: 2s
+       timeout: 3s
+-      retries: 15
++      retries: 30
++    restart: unless-stopped
+   jaeger:
+     image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+-    ports:
+-      - "127.0.0.1:16686:16686"
+-      - "127.0.0.1:4318:4318"
++    ports: ["127.0.0.1:16686:16686", "127.0.0.1:4318:4318"]
++    restart: unless-stopped
++  nimbusdesk:
++    <<: *app
++    environment:
++      EMPATH_AUTH_TOKENS: ${EMPATH_AUTH_TOKENS:-}
++      NIMBUS_DB: /var/lib/nimbusdesk/nimbus.sqlite3
++      NIMBUS_LOST_RESPONSE: ${NIMBUS_LOST_RESPONSE:-0}
++    command: [uvicorn, "empath.apps.nimbusdesk.service:app", --host, 0.0.0.0, --port, "8001", --workers, "1"]
++    volumes: ["nimbus_data:/var/lib/nimbusdesk"]
++    healthcheck:
++      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
++      interval: 5s
++      timeout: 5s
++      retries: 20
++    restart: unless-stopped
++  seed:
++    <<: *app
++    env_file: [.env]
++    environment:
++      <<: *db
++      EMPATH_CONFIG: ${EMPATH_CONFIG:-configs/nimbusdesk.yml}
++      EMPATH_INCLUDE_RESTRICTED: ${EMPATH_INCLUDE_RESTRICTED:-0}
++    command: [python, -m, empath.deployment, seed]
++    depends_on:
++      postgres: {condition: service_healthy}
++    restart: "no"
++  empath:
++    <<: *app
++    env_file: [.env]
++    environment:
++      <<: *db
++      EMPATH_CONFIG: ${EMPATH_CONFIG:-configs/nimbusdesk.yml}
++      EMPATH_OTEL: "1"
++      EMPATH_INSECURE_LOCAL: "0"
++      NIMBUS_URL: http://nimbusdesk:8001
++      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
++    ports: ["127.0.0.1:8000:8000"]
++    depends_on:
++      postgres: {condition: service_healthy}
++      nimbusdesk: {condition: service_healthy}
++      seed: {condition: service_completed_successfully}
++      jaeger: {condition: service_started}
++    healthcheck:
++      test: [CMD, python, -m, empath.deployment, ready]
++      interval: 10s
++      timeout: 10s
++      retries: 12
++      start_period: 20s
++    restart: unless-stopped
++  test-db:
++    profiles: [test]
++    image: pgvector/pgvector:pg17
++    environment:
++      POSTGRES_USER: test
++      POSTGRES_PASSWORD: test_only
++      POSTGRES_DB: test
++    tmpfs: ["/var/lib/postgresql/data"]
++    healthcheck:
++      test: [CMD-SHELL, "pg_isready -U test -d test"]
++      interval: 2s
++      timeout: 3s
++      retries: 30
++  tests:
++    profiles: [test]
++    image: empath-test:0.13.0
++    build: {context: ., target: test}
++    environment:
++      EMPATH_TEST_DATABASE_URL: postgresql://test:test_only@test-db:5432/test
++      EMPATH_TEST_RAG_DATABASE_URL: postgresql://test:test_only@test-db:5432/test
++      EMPATH_TEST_MEMORY_DATABASE_URL: postgresql://test:test_only@test-db:5432/test
++    depends_on:
++      test-db: {condition: service_healthy}
+ volumes:
+   empath_db:
++  nimbus_data:
+--- /dev/null
++++ b/configs/nimbusdesk-local.yml
+@@ -0,0 +1,20 @@
++model:
++  provider: openai_compatible
++  name: ${LOCAL_MODEL}
++  base_url: ${LOCAL_LLM_URL}
++  api_key_env: LOCAL_LLM_API_KEY
++agent:
++  system_prompt: prompts/nimbusdesk.md
++  tools: [search_knowledge, get_account, get_service_status, get_ticket, propose_ticket]
++rag:
++  embedding_model: ${EMBEDDING_MODEL}
++  api_key_env: OPENAI_API_KEY
++  dimensions: 1536
++  top_k: 4
++  context_chars: 4000
++memory:
++  embedding_model: ${EMBEDDING_MODEL}
++  api_key_env: OPENAI_API_KEY
++  dimensions: 1536
++  top_k: 4
++  context_chars: 3000
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,6 +1,6 @@
+ [project]
+ name = "empath"
+-version = "0.12.0"
++version = "0.13.0"
+ description = "Minimal Empath agent application scaffold"
+ requires-python = ">=3.13,<3.14"
+ dependencies = [
+--- a/src/empath/api.py
++++ b/src/empath/api.py
+@@ -128,7 +128,7 @@
+                 for item in provider:
+                     item.shutdown()
+ 
+-    app = FastAPI(title="Empath", version="0.12.0", lifespan=lifespan)
++    app = FastAPI(title="Empath", version="0.13.0", lifespan=lifespan)
+     app.add_middleware(RequestTelemetry)
+     app.state.checkpointer = None
+     active = set()
+--- /dev/null
++++ b/src/empath/deployment.py
+@@ -0,0 +1,86 @@
++"""Container initialization and bounded, non-generating readiness probes."""
++import json
++import os
++import sys
++from pathlib import Path
++from urllib.parse import quote
++
++import httpx
++
++from empath.config import ROOT, load_config
++from empath.rag import connect, fingerprint, seed
++
++
++def config():
++    return load_config(Path(os.getenv("EMPATH_CONFIG", "configs/nimbusdesk.yml")))
++
++
++def http_ok(url, **kwargs):
++    with httpx.Client(timeout=3, follow_redirects=False, trust_env=False) as client:
++        return client.get(url, **kwargs).is_success
++
++
++def check(fn):
++    try:
++        return bool(fn())
++    except Exception:
++        return False
++
++
++def database_ready(cfg):
++    with connect() as conn:
++        if conn.execute("SELECT 1").fetchone() != (1,):
++            return False
++        if cfg.rag:
++            row = conn.execute("SELECT fingerprint FROM knowledge_index").fetchone()
++            return bool(row and row[0] == fingerprint(cfg.rag))
++        return True
++
++
++def model_ready(cfg):
++    model = cfg.model
++    key = os.environ.get(model.api_key_env)
++    if not key:
++        return False
++    base = (model.base_url or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
++    return http_ok(base + "/models/" + quote(model.name, safe=""),
++                   headers={"Authorization": "Bearer " + key})
++
++
++def readiness(cfg):
++    return {
++        "empath": check(lambda: http_ok("http://127.0.0.1:8000/health")),
++        "postgres_and_index": check(lambda: database_ready(cfg)),
++        "nimbusdesk": check(lambda: http_ok(os.getenv("NIMBUS_URL", "http://nimbusdesk:8001") + "/health")),
++    }
++
++
++def main():
++    try:
++        cfg = config()
++        mode = sys.argv[1]
++        if mode == "seed":
++            if cfg.rag is None:
++                raise ValueError("RAG required for NimbusDesk")
++            revision = seed(ROOT / "data/knowledge.jsonl", cfg.rag,
++                            include_restricted=os.getenv("EMPATH_INCLUDE_RESTRICTED") == "1")
++            print(json.dumps({"index_revision": revision}))
++            return 0
++        if mode not in ("ready", "health"):
++            return 2
++        results = readiness(cfg)
++        if mode == "health":
++            results["jaeger"] = check(lambda: http_ok("http://jaeger:16686/"))
++        ok = all(results.values())
++        if mode == "health":
++            # Metadata access only; no paid generation and no guarantee of inference.
++            results["llm_metadata"] = check(lambda: model_ready(cfg))
++        print(json.dumps(results))
++        return 0 if ok else 1
++    except Exception:
++        print("Deployment check failed; verify configuration and dependencies.", file=sys.stderr)
++        return 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+--- /dev/null
++++ b/tests/test_deployment.py
+@@ -0,0 +1,54 @@
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import MagicMock
++
++import yaml
++
++from empath import deployment
++
++
++def test_compose_dependencies_and_isolation():
++    spec = yaml.safe_load(Path('compose.yml').read_text())
++    services = spec['services']
++    assert services['empath']['depends_on']['seed']['condition'] == 'service_completed_successfully'
++    assert services['seed']['depends_on']['postgres']['condition'] == 'service_healthy'
++    assert services['empath']['environment']['NIMBUS_URL'] == 'http://nimbusdesk:8001'
++    assert services['nimbusdesk']['environment']['NIMBUS_DB'].startswith('/var/lib/nimbusdesk/')
++    assert 'ports' not in services['nimbusdesk']
++    assert 'env_file' not in services['tests']
++    assert 'volumes' not in services['test-db']
++    assert 'test-db' in services['tests']['environment']['EMPATH_TEST_DATABASE_URL']
++
++
++def test_database_probe_rejects_wrong_fingerprint(monkeypatch):
++    cfg = SimpleNamespace(rag=SimpleNamespace(embedding_model='test', base_url=None, dimensions=2))
++    conn = MagicMock()
++    conn.__enter__.return_value = conn
++    conn.execute.return_value.fetchone.side_effect = [(1,), ('wrong',)]
++    monkeypatch.setattr(deployment, 'connect', lambda: conn)
++    assert not deployment.database_ready(cfg)
++
++
++def test_readiness_is_fail_closed(monkeypatch):
++    monkeypatch.setattr(deployment, 'http_ok', lambda url: '8000' in url)
++    monkeypatch.setattr(deployment, 'database_ready', lambda cfg: True)
++    assert deployment.readiness(None) == {'empath': True, 'postgres_and_index': True, 'nimbusdesk': False}
++
++
++def test_model_probe_no_generation(monkeypatch):
++    monkeypatch.setenv('TEST_LLM_KEY', 'dummy')
++    model = SimpleNamespace(api_key_env='TEST_LLM_KEY', base_url='http://example.invalid/v1', name='org/model')
++    probe = MagicMock(return_value=True)
++    monkeypatch.setattr(deployment, 'http_ok', probe)
++    assert deployment.model_ready(SimpleNamespace(model=model))
++    probe.assert_called_once_with('http://example.invalid/v1/models/org%2Fmodel', headers={'Authorization': 'Bearer dummy'})
++
++
++def test_health_reports_llm_separately(monkeypatch, capsys):
++    monkeypatch.setattr(deployment, 'config', lambda: None)
++    monkeypatch.setattr(deployment, 'readiness', lambda cfg: {'empath': True})
++    monkeypatch.setattr(deployment, 'http_ok', lambda url: True)
++    monkeypatch.setattr(deployment, 'model_ready', lambda cfg: False)
++    monkeypatch.setattr('sys.argv', ['deployment', 'health'])
++    assert deployment.main() == 0
++    assert '"llm_metadata": false' in capsys.readouterr().out

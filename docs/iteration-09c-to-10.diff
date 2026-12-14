@@ -1,0 +1,610 @@
+--- a/.env.example
++++ b/.env.example
+@@ -19,3 +19,7 @@
+ 
+ # Optional read-only stateless JSON retries; default 1 (disabled).
+ # EMPATH_LIMITS='{"max_readonly_attempts":2}'
++
++# Optional local telemetry (Jaeger accepts traces only; metrics go to stdout).
++EMPATH_OTEL=0
++OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -76,3 +76,9 @@
+ - Новый опциональный профиль памяти, авторизованные HTTP endpoints и retrieval перед chat/SSE.
+ - 94 passed, 9 skipped; интеграция с PostgreSQL и SDK ещё не подтверждена. Нет новых зависимостей.
+ - Исторические упоминания фактов не стираются, это остаётся ограничением.
++
++## 0.11.0 — Iteration 10: Observability
++- Optional OpenTelemetry tracing and console metrics; Jaeger local viewer.
++- ASGI latency/TTFT, journal and retrieval spans, model/tool callback lifecycle and reported usage.
++- Metadata-only export; pricing explicitly unavailable pending tariff configuration.
++- Three new telemetry tests; real graph/export end-to-end still pending.
+--- a/Makefile
++++ b/Makefile
+@@ -33,3 +33,7 @@
+ .PHONY: seed
+ seed:
+ 	uv run --locked python -m empath.rag --config $(RAG_CONFIG) $(SEED_FLAGS)
++
++.PHONY: trace-up
++trace-up:
++	docker compose up -d jaeger
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,4 @@
+-> Текущая версия: 0.10.2 / Iteration 09c. Новый раздел в конце документа дополняет предыдущие итерации.
++> Текущая версия: 0.11.0 / Iteration 09c. Новый раздел в конце документа дополняет предыдущие итерации.
+ 
+ # Iteration 09b — Request Lifecycle & Idempotency (0.10.1)
+ 
+@@ -91,7 +91,7 @@
+ ## Что ещё не готово
+ Durable request journal, idempotency_key, корректная фиксация незавершённых реплик, повтор 429/5xx, общие токенные лимиты, междиалоговая память, предметный HTTP API NimbusDesk с proposal/confirmation и идемпотентными write tools, полноценные security policies для встроенных tools, observability/evaluation/release. Следующая итерация — завершение reliability и затем наблюдаемость. Не использовать стенд в production.
+ 
+-## Iteration 09c: долговременная память (0.10.2)
++## Iteration 09c: долговременная память (0.11.0)
+ 
+ Для памяти нужен PostgreSQL с pgvector, Bearer token и настроенный embedding API. Используйте существующие инструкции `make db-up`, настройку `.env` и токена. `make seed` загружает базу знаний для RAG; память создаёт свою таблицу при первой операции, отдельный seed не нужен. Запуск:
+ 
+@@ -118,3 +118,12 @@
+ В `POST /chat` и `/chat/stream` профиль памяти извлекает релевантные факты автоматически. Новый диалог с тем же токеном использует те же факты. Обновление: `PUT /memory/facts/$FACT_ID`, JSON `{"content":"Предпочитаю подробные ответы","version":1}`. Удаление: `DELETE /memory/facts/$FACT_ID?version=2`. Для обоих передайте Bearer, для PUT также Content-Type. Перестроение: `POST /memory/rebuild` с Bearer, без тела. После смены embedding-модели выполните rebuild для каждого владельца.
+ 
+ Память выключена в прежних профилях; в анонимном локальном режиме она недоступна. Не отправляйте чувствительные реальные данные в демонстрационный облачный профиль. Удаление факта не переписывает старые диалоги, checkpoints и журнал ответов. Это не гарантия полного удаления из всех контекстов. CRUD не является идемпотентным для POST. См. [архитектуру](docs/ARCHITECTURE.md), [изменения](docs/CHANGES.md), [проверки](docs/TESTING.md).
++
++## Iteration 10: Observability
++Version 0.11.0. After `uv lock && uv sync --locked`, start `make trace-up` and set:
++```sh
++export EMPATH_OTEL=1
++export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces
++make serve CONFIG=configs/memory.yml
++```
++Use existing authenticated chat commands. Visit http://127.0.0.1:16686 and search service `empath`. Metrics export to stdout (Jaeger does not accept metrics). Capture server stdout/stderr for experiments. `pytest -q tests/test_observability.py` exercises the real SDK without a network. See docs/ARCHITECTURE.md for boundaries and gaps; no real model, Docker or PostgreSQL integration run was performed in the build environment.
+--- a/compose.yml
++++ b/compose.yml
+@@ -14,5 +14,10 @@
+       interval: 2s
+       timeout: 3s
+       retries: 15
++  jaeger:
++    image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
++    ports:
++      - "127.0.0.1:16686:16686"
++      - "127.0.0.1:4318:4318"
+ volumes:
+   empath_db:
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,9 +1,12 @@
+ [project]
+ name = "empath"
+-version = "0.10.2"
++version = "0.11.0"
+ description = "Minimal Empath agent application scaffold"
+ requires-python = ">=3.13,<3.14"
+ dependencies = [
++    "opentelemetry-api>=1.30,<2",
++    "opentelemetry-sdk>=1.30,<2",
++    "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
+     "deepagents>=0.7.49,<0.8",
+     "fastapi>=0.115,<1",
+     "anyio>=4,<5",
+--- a/src/empath/api.py
++++ b/src/empath/api.py
+@@ -16,6 +16,7 @@
+ 
+ from empath.agent.factory import build_input, create_agent
+ from empath import longterm
++from empath.observability import RequestTelemetry, observed, setup as setup_telemetry, span, summary
+ from empath.config import load_config
+ from empath.memory import conversation_guard, graph_options, open_checkpointer
+ from empath.journal import open_journal
+@@ -117,11 +118,18 @@
+         app.state.auth = Auth.from_env()
+         app.state.limits = Limits.from_env()
+         app.state.journal = await open_journal()
+-        async with open_checkpointer() as saver:
+-            app.state.checkpointer = saver
+-            yield
+-
+-    app = FastAPI(title="Empath", version="0.10.2", lifespan=lifespan)
++        provider = setup_telemetry()
++        try:
++            async with open_checkpointer() as saver:
++                app.state.checkpointer = saver
++                yield
++        finally:
++            if provider:
++                for item in provider:
++                    item.shutdown()
++
++    app = FastAPI(title="Empath", version="0.11.0", lifespan=lifespan)
++    app.add_middleware(RequestTelemetry)
+     app.state.checkpointer = None
+     active = set()
+     running = set()
+@@ -135,6 +143,7 @@
+     async def health():
+         return {"status": "ok"}
+ 
++    @observed("agent.prepare")
+     def prepare(prompt: str, identity, config=None):
+         config = config if config is not None else load_config(path)
+         saver = app.state.checkpointer
+@@ -229,8 +238,9 @@
+         return ChatResponse.model_validate(row["result"])
+ 
+     async def claim(body, request, identity):
+-        return await app.state.journal.claim(
+-            identity, request.headers.get("Idempotency-Key"), body)
++        with span("journal.claim"):
++            return await app.state.journal.claim(
++                identity, request.headers.get("Idempotency-Key"), body)
+ 
+     @app.post("/chat", response_model=ChatResponse)
+     async def chat(body: ChatRequest, request: Request):
+@@ -239,8 +249,11 @@
+         thread = thread_key(identity, conversation_id)
+         budget = Budget(app.state.limits)
+         row, fresh = await claim(body, request, identity)
++        from opentelemetry import trace
++        trace.get_current_span().set_attribute("request.id", row["request_id"])
+         if not fresh:
+-            return replay(row)
++            with span("journal.replay"):
++                return replay(row)
+         request_id = row["request_id"]
+         journal = app.state.journal
+         try:
+@@ -277,6 +290,9 @@
+             status = {"limit_reached": 504, "provider_rate_limit": 429,
+                       "provider_unavailable": 503}.get(code, 502)
+             raise HTTPException(status, code, headers={"X-Request-ID": request_id}) from None
++        finally:
++            budget.telemetry.close()
++            summary(event="execution", request_id=request_id, model_calls=budget.models, tool_calls=budget.tools, input_tokens=budget.telemetry.tokens_in, output_tokens=budget.telemetry.tokens_out, usage_reports=budget.telemetry.usage_reports)
+ 
+     async def recorded_stream(body, row, cid, identity, budget):
+         request_id = row["request_id"]
+@@ -297,6 +313,8 @@
+                         terminal = True
+                     yield event
+         finally:
++            budget.telemetry.close()
++            summary(event="execution", request_id=request_id, model_calls=budget.models, tool_calls=budget.tools, input_tokens=budget.telemetry.tokens_in, output_tokens=budget.telemetry.tokens_out, usage_reports=budget.telemetry.usage_reports)
+             if not terminal:
+                 with CancelScope(shield=True):
+                     await journal.finish(row, "cancelled", error="stream_closed")
+@@ -314,8 +332,11 @@
+         thread = thread_key(identity, conversation_id)
+         budget = Budget(app.state.limits)
+         row, fresh = await claim(body, request, identity)
++        from opentelemetry import trace
++        trace.get_current_span().set_attribute("request.id", row["request_id"])
+         if not fresh:
+-            events = replay_stream(replay(row))
++            with span("journal.replay"):
++                events = replay_stream(replay(row))
+         else:
+             if thread in active or len(running) >= budget.limits.max_concurrency:
+                 busy = thread in active
+--- a/src/empath/journal.py
++++ b/src/empath/journal.py
+@@ -9,6 +9,7 @@
+ from fastapi import HTTPException
+ 
+ from empath.security import thread_key
++from empath.observability import span
+ 
+ 
+ class Journal:
+@@ -68,6 +69,10 @@
+         return old, False
+ 
+     async def finish(self, row, status, result=None, error=None):
++        with span("journal.finish", **{"request.outcome": status}):
++            return await self._finish(row, status, result, error)
++
++    async def _finish(self, row, status, result=None, error=None):
+         if self.dsn:
+             from psycopg.types.json import Jsonb
+             async with self.connection() as conn:
+--- a/src/empath/longterm.py
++++ b/src/empath/longterm.py
+@@ -1,5 +1,6 @@
+ """Explicit user facts, with atomic text/vector updates in PostgreSQL."""
+ 
++from empath.observability import observed
+ import json
+ from uuid import UUID, uuid4
+ 
+@@ -63,6 +64,7 @@
+     conn.execute(DDL)
+ 
+ 
++@observed("embedding.memory")
+ def encode(content, config):
+     return vector(embedding(config).embed_query(content), config.dimensions)
+ 
+@@ -115,6 +117,7 @@
+     return fact(row)
+ 
+ 
++@observed("memory.search")
+ def search(identity, query, config):
+     tenant, user = owner(identity)
+     v = encode(query, config)
+--- a/src/empath/observability.py
++++ b/src/empath/observability.py
+@@ -0,0 +1,218 @@
++"""Metadata-only telemetry; never export message bodies or exception text."""
++import json
++import logging
++import os
++import time
++from contextlib import contextmanager
++from functools import wraps
++from threading import Lock
++
++from opentelemetry import metrics, trace
++from opentelemetry.trace import Status, StatusCode
++
++logger = logging.getLogger("empath.telemetry")
++meter = metrics.get_meter("empath")
++requests = meter.create_counter("empath.requests")
++latency = meter.create_histogram("empath.request.duration", unit="ms")
++ttft = meter.create_histogram("empath.request.ttft", unit="ms")
++calls = meter.create_counter("empath.agent.calls")
++tokens = meter.create_counter("empath.llm.tokens")
++
++
++def setup():
++    if os.getenv("EMPATH_OTEL", "0") != "1":
++        return None
++    logger.setLevel(logging.INFO)
++    if not logger.handlers:
++        logger.addHandler(logging.StreamHandler())
++        logger.propagate = False
++    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
++    from opentelemetry.sdk.resources import Resource
++    from opentelemetry.sdk.trace import TracerProvider
++    from opentelemetry.sdk.trace.export import BatchSpanProcessor
++    provider = TracerProvider(resource=Resource.create({"service.name": "empath"}))
++    provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
++    trace.set_tracer_provider(provider)
++    from opentelemetry.sdk.metrics import MeterProvider
++    from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader, ConsoleMetricExporter
++    meter_provider = MeterProvider(metric_readers=[PeriodicExportingMetricReader(ConsoleMetricExporter())])
++    metrics.set_meter_provider(meter_provider)
++    return (provider, meter_provider)
++
++
++@contextmanager
++def span(name, **attrs):
++    with trace.get_tracer("empath").start_as_current_span(
++        name, attributes=attrs, record_exception=False, set_status_on_exception=False
++    ) as current:
++        try:
++            yield current
++        except BaseException:
++            current.set_status(Status(StatusCode.ERROR))
++            raise
++
++
++def observed(name):
++    def decorate(fn):
++        @wraps(fn)
++        def wrapped(*args, **kwargs):
++            with span(name) as current:
++                result = fn(*args, **kwargs)
++                if name == "rag.search":
++                    current.set_attribute("retrieval.count", len(result["sources"]))
++                elif name == "memory.search":
++                    current.set_attribute("retrieval.count", len(result))
++                return result
++        return wrapped
++    return decorate
++
++
++class Calls:
++    def __init__(self):
++        self.lock = Lock()
++        self.runs = {}
++        self.tokens_in = self.tokens_out = self.usage_reports = 0
++        self.root = trace.get_current_span()
++        self.tracer = trace.get_tracer("empath")
++
++    def start(self, kind, run_id, parent_run_id=None, **kwargs):
++        with self.lock:
++            parent = self.runs.get(parent_run_id)
++            ctx = trace.set_span_in_context(parent[0] if parent else self.root)
++            s = self.tracer.start_span(kind, context=ctx)
++            if kind == "llm.call":
++                params = kwargs.get("invocation_params") or {}
++                model = params.get("model_name") or params.get("model")
++                if isinstance(model, str):
++                    s.set_attribute("llm.model", model[:128])
++                for key in ("temperature", "max_tokens", "top_p"):
++                    if isinstance(params.get(key), (int, float)):
++                        s.set_attribute("llm."+key, params[key])
++                s.set_attribute("llm.cost_status", "pricing_not_configured")
++            self.runs[run_id] = (s, time.monotonic(), False)
++
++    def token(self, run_id, token):
++        if not token or not token.strip():
++            return
++        with self.lock:
++            if run_id in self.runs:
++                s, start, seen = self.runs[run_id]
++                if not seen:
++                    s.set_attribute("llm.ttft_ms", (time.monotonic()-start)*1000)
++                    self.runs[run_id] = (s, start, True)
++
++    def end(self, run_id, result=None, failed=False):
++        with self.lock:
++            entry = self.runs.pop(run_id, None)
++            if not entry:
++                return
++            s = entry[0]
++            if result is not None:
++                usage = [getattr(getattr(g, "message", None), "usage_metadata", None)
++                         for group in getattr(result, "generations", []) for g in group]
++                reports = [u for u in usage if isinstance(u, dict) and
++                           all(isinstance(u.get(k), int) and u[k]>=0 for k in ("input_tokens", "output_tokens"))]
++                if reports:
++                    i = sum(u["input_tokens"] for u in reports)
++                    o = sum(u["output_tokens"] for u in reports)
++                    self.tokens_in += i
++                    self.tokens_out += o
++                    self.usage_reports += 1
++                    s.set_attribute("llm.input_tokens", i)
++                    s.set_attribute("llm.output_tokens", o)
++            if failed:
++                s.set_status(Status(StatusCode.ERROR))
++            s.end()
++
++    def close(self):
++        for key in list(self.runs):
++            self.end(key, failed=True)
++
++
++def summary(**data):
++    # All callers pass only fixed labels, server identifiers and numeric counters.
++    logger.info(json.dumps(data, ensure_ascii=True))
++    if data.get("event") == "execution":
++        calls.add(data["model_calls"], {"kind": "model"})
++        calls.add(data["tool_calls"], {"kind": "tool"})
++        tokens.add(data["input_tokens"], {"direction": "input"})
++        tokens.add(data["output_tokens"], {"direction": "output"})
++
++
++class RequestTelemetry:
++    """ASGI boundary: includes authentication, journal, and actual stream sending."""
++    def __init__(self, app):
++        self.app = app
++
++    async def __call__(self, scope, receive, send):
++        if scope['type'] != 'http' or scope['path'] not in ('/chat', '/chat/stream'):
++            await self.app(scope, receive, send)
++            return
++        start = time.monotonic()
++        first = None
++        status = 500
++        outcome = 'incomplete'
++        streaming = scope['path'] == '/chat/stream'
++        request_id = None
++        with span('chat.request', **{'http.route': scope['path']}) as root:
++            async def tracked_send(message):
++                nonlocal first, status, outcome, request_id
++                if message['type'] == 'http.response.start':
++                    status = message['status']
++                    for key, value in message.get('headers', []):
++                        if key.lower() == b'x-request-id':
++                            request_id = value.decode('ascii', errors='ignore')
++                if message['type'] == 'http.response.body' and status == 200:
++                    body = message.get('body', b'')
++                    try:
++                        if streaming:
++                            for frame in body.decode().split('\n\n'):
++                                lines = frame.splitlines()
++                                if len(lines) < 2:
++                                    continue
++                                name = lines[0]
++                                data = json.loads(lines[1][6:])
++                                request_id = data.get('request_id', request_id)
++                                if name in ('event: message.delta', 'event: message.completed') and data.get('text', '').strip() and first is None:
++                                    first = time.monotonic() - start
++                                if name == 'event: request.completed':
++                                    outcome = 'completed'
++                                elif name == 'event: request.failed':
++                                    outcome = 'limit' if data.get('code') == 'limit_reached' else 'failed'
++                        else:
++                            data = json.loads(body)
++                            request_id = data.get('request_id')
++                            if data.get('text', '').strip():
++                                first = time.monotonic() - start
++                            outcome = 'completed'
++                    except (ValueError, UnicodeError, TypeError):
++                        pass
++                await send(message)
++            try:
++                await self.app(scope, receive, tracked_send)
++                if status >= 400:
++                    outcome = 'failed'
++                if status == 504:
++                    outcome = 'limit'
++            except BaseException as exc:
++                if type(exc).__name__ in ('CancelledError', 'GeneratorExit'):
++                    outcome = 'cancelled'
++                raise
++            finally:
++                duration = time.monotonic()-start
++                root.set_attribute('request.outcome', outcome)
++                root.set_attribute('http.status_code', status)
++                if request_id:
++                    root.set_attribute('request.id', request_id)
++                if first is not None:
++                    root.set_attribute('request.ttft_ms', first*1000)
++                if outcome != 'completed':
++                    root.set_status(Status(StatusCode.ERROR))
++                labels = {'route': scope['path'], 'outcome': outcome}
++                requests.add(1, labels)
++                latency.record(duration*1000, labels)
++                if first is not None:
++                    ttft.record(first*1000, labels)
++                summary(event='request', request_id=request_id, outcome=outcome,
++                        status=status, duration_ms=duration*1000,
++                        ttft_ms=None if first is None else first*1000)
+--- a/src/empath/rag.py
++++ b/src/empath/rag.py
+@@ -1,5 +1,6 @@
+ """Authorized knowledge retrieval; PostgreSQL is the authoritative index."""
+ 
++from empath.observability import observed, span
+ import argparse
+ import hashlib
+ import json
+@@ -138,10 +139,12 @@
+     return revision
+ 
+ 
++@observed("rag.search")
+ def search(query: str, config: RagConfig, identity=None):
+     if not query.strip() or len(query) > 4000:
+         raise ValueError("Invalid search query")
+-    v = vector(embedding(config).embed_query(query), config.dimensions)
++    with span("embedding.query"):
++        v = vector(embedding(config).embed_query(query), config.dimensions)
+     with connect() as conn:
+         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+         meta = conn.execute("SELECT fingerprint, revision FROM knowledge_index").fetchone()
+--- a/src/empath/reliability.py
++++ b/src/empath/reliability.py
+@@ -7,6 +7,7 @@
+ from threading import Lock
+ 
+ from fastapi import HTTPException
++from empath.observability import Calls, span
+ from pydantic import BaseModel, ConfigDict, Field
+ 
+ 
+@@ -40,6 +41,7 @@
+         self.models = self.tools = 0
+         self.repeated = {}
+         self.exceeded = False
++        self.telemetry = Calls()
+ 
+     def remaining(self):
+         remaining = self.deadline - time.monotonic()
+@@ -82,13 +84,31 @@
+             def on_chat_model_start(self, serialized, messages, **kwargs):
+                 budget.count("model")
+                 budget.check_input(messages)
++                budget.telemetry.start("llm.call", **kwargs) if "run_id" in kwargs else None
+ 
+             def on_llm_start(self, serialized, prompts, **kwargs):
+                 budget.count("model")
+                 budget.check_input(prompts)
++                budget.telemetry.start("llm.call", **kwargs) if "run_id" in kwargs else None
+ 
+             def on_tool_start(self, serialized, input_str, **kwargs):
+                 budget.count("tool", ((serialized or {}).get("name"), input_str))
++                budget.telemetry.start("tool.call", **kwargs) if "run_id" in kwargs else None
++
++            def on_llm_new_token(self, token, *, run_id, **kwargs):
++                budget.telemetry.token(run_id, token)
++
++            def on_llm_end(self, response, *, run_id, **kwargs):
++                budget.telemetry.end(run_id, response)
++
++            def on_llm_error(self, error, *, run_id, **kwargs):
++                budget.telemetry.end(run_id, failed=True)
++
++            def on_tool_end(self, output, *, run_id, **kwargs):
++                budget.telemetry.end(run_id)
++
++            def on_tool_error(self, error, *, run_id, **kwargs):
++                budget.telemetry.end(run_id, failed=True)
+ 
+         config = {"recursion_limit": self.limits.max_steps, "callbacks": [Handler()]}
+         if thread is not None:
+@@ -123,7 +143,8 @@
+     for attempt in range(attempts):
+         try:
+             agent, payload = await budget.wait(prepare)
+-            return await budget.wait(lambda: agent.ainvoke(payload, **budget.options(thread)))
++            with span("agent.attempt", attempt=attempt+1):
++                return await budget.wait(lambda: agent.ainvoke(payload, **budget.options(thread)))
+         except Exception as exc:
+             status = getattr(exc, "status_code", None)
+             transient = (status == 429 or (isinstance(status, int) and 500 <= status < 600)
+--- a/tests/test_observability.py
++++ b/tests/test_observability.py
+@@ -0,0 +1,67 @@
++import asyncio
++import json
++from types import SimpleNamespace
++from uuid import uuid4
++
++from opentelemetry.sdk.trace import TracerProvider
++from opentelemetry.sdk.trace.export import SimpleSpanProcessor
++from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
++
++from empath import observability as obs
++
++
++def test_stream_trace_and_redaction(monkeypatch):
++    exporter = InMemorySpanExporter()
++    provider = TracerProvider()
++    provider.add_span_processor(SimpleSpanProcessor(exporter))
++    monkeypatch.setattr(obs.trace, 'get_tracer', provider.get_tracer)
++    records = []
++    monkeypatch.setattr(obs, 'summary', lambda **kw: records.append(kw))
++    async def app(scope, receive, send):
++        await send({'type':'http.response.start', 'status':200})
++        for name, data in [('request.started', {}), ('message.delta', {'text':' '}),
++                           ('message.delta', {'text':'PRIVATE TEXT'}), ('request.completed', {})]:
++            await send({'type':'http.response.body', 'body':f'event: {name}\ndata: {json.dumps(data)}\n\n'.encode()})
++    async def send(message):
++        pass
++    asyncio.run(obs.RequestTelemetry(app)({'type':'http','path':'/chat/stream'}, None, send))
++    attrs = exporter.get_finished_spans()[0].attributes
++    assert attrs['request.outcome']=='completed' and attrs['request.ttft_ms']>=0
++    assert 'PRIVATE TEXT' not in str(attrs)+str(records)
++    provider.shutdown()
++
++
++def test_no_ttft_for_service_events(monkeypatch):
++    records=[]
++    monkeypatch.setattr(obs,'summary',lambda **kw: records.append(kw))
++    async def app(scope, receive, send):
++        await send({'type':'http.response.start','status':200})
++        await send({'type':'http.response.body','body':b'event: request.failed\ndata: {"code":"limit_reached"}\n\n'})
++    async def send(message):
++        pass
++    asyncio.run(obs.RequestTelemetry(app)({'type':'http','path':'/chat/stream'},None,send))
++    assert records[0]['ttft_ms'] is None and records[0]['outcome']=='limit'
++
++
++def test_calls_usage_and_error_redaction(monkeypatch):
++    exporter=InMemorySpanExporter()
++    provider=TracerProvider()
++    provider.add_span_processor(SimpleSpanProcessor(exporter))
++    monkeypatch.setattr(obs.trace,'get_tracer',provider.get_tracer)
++    with obs.span('root'):
++        calls=obs.Calls()
++        rid=uuid4()
++        calls.start('llm.call',rid,invocation_params={'model':'test-model','api_key':'secret-key'})
++        calls.token(rid,'secret-text')
++        calls.end(rid,SimpleNamespace(generations=[[SimpleNamespace(message=SimpleNamespace(usage_metadata={'input_tokens':10,'output_tokens':3}))]]))
++        calls.start('tool.call',uuid4())
++        calls.close()
++    spans=exporter.get_finished_spans()
++    llm=next(s for s in spans if s.name=='llm.call')
++    root=next(s for s in spans if s.name=='root')
++    assert llm.parent.span_id==root.context.span_id
++    assert calls.tokens_in==10 and calls.tokens_out==3
++    assert llm.attributes['llm.input_tokens']==10 and llm.attributes['llm.ttft_ms']>=0
++    assert 'secret' not in str([s.attributes for s in spans])
++    assert next(s for s in spans if s.name=='tool.call').status.status_code.name=='ERROR'
++    provider.shutdown()

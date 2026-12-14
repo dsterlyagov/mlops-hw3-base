@@ -1,0 +1,315 @@
+{
+  "experiment_sha256": "e17d893f113129d08feeee31fe766e500ef98c59f79e96f0bb4b1526694b12f0",
+  "submission_revision": "1.0.0-final",
+  "application_version": "0.15.2",
+  "submission_files": {
+    "GNUmakefile": "ca8c7899c32b876458a8058cd04e2acc824332021188dc9ff85c5399883094a1",
+    "submission/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "submission/bundled.py": "37338229796c54160b6907d6de414fb108deba2908a32381aa03786605ab6382",
+    "submission/checks.py": "7f9b715c49a8694a73ac3a799f90af5e0d8d556561e1f5f01fde27a45e71993f",
+    "submission/cli.py": "c4db2c5a08f4c01c6166e9f16a80933ab39664a3e090a9e336d492ed36f1366e",
+    "submission/common.py": "7e839f65f407476b2cabcf0dff98f44a0105d0f349e3dc771ef971ce37590314",
+    "submission/deployment.py": "baaa24f10915459b574831ec80568742f06198ac40af42e19122cd35eb5ca5d2",
+    "submission/fault_trace.py": "f9eb150f0358e7773b65b17a0d23017683efd5e1c77c0f089d4d792d8d8ff820",
+    "submission/gate.py": "05a78e7ece680299b7b3191328def77ecafa1a386009789aa61da6b59fd9e2d6",
+    "submission/import_evidence.py": "3320cd49cf106a5ce86178ec21bcd17620db8d687a056a2302e494947f956066",
+    "submission/legacy_rc1.json": "a285d78e2b1ea643e078122cc04de3b280b7da1676421b44751213618d9437ae",
+    "submission/legacy_rc2.json": "a7ccd25b896247ac624546848e48f82cfb83b7b4a3d32c343580bf8d81fcf323",
+    "submission/legacy_rc3.json": "2152deec9ed95c26d6eb7570fc9592fbd858ed520ea5a3479360ca89abe98de9",
+    "submission/load.py": "d0b9c77dde24f0a5c57d9dc2a6772a07238f4cc1b7a9bacda922168f50b245d5",
+    "submission/load_client.py": "a428745b2e1d74117d5d0800b7e1dbe4d97fad284f2869cec3a4b352ddf5311a",
+    "submission/quality_report.py": "c1446f40346f6b31ab03283ccfd5cdab85751c9948047c03b27da471ffb6b216",
+    "submission/report.py": "0135505ebc6390ac3b033bdea614c6177a3d9efee74072e7f5a6aa4745b62f75",
+    "submission/rollback.py": "332290e4adbf27c81737b6630382fcef4aadaf47c411e47b889dbf37196b918f",
+    "submission/semantic.py": "06e486c8b835af6459e1431cec0f3697378b7097e88bd0ead4d7269014a361ee",
+    "submission/stages.py": "4206a833951b91b9fd128462733b9100d6a7de80b5146695bde739330e11faef",
+    "submission/tests/test_final.py": "54014aba3f570b9e418baf0b16b81f9212086812429e864121a11ebfc538f83a",
+    "submission/tests/test_rc2.py": "1143b94e35ec7c1646a216d4e4e764547b32d2fac366c03520893b96acf5adcf",
+    "submission/tests/test_rc3.py": "85e71cc684d1577fe0eec38087eb88c3d0045e1bea8db637f0190a27a4ab0dc5",
+    "submission/tests/test_submission.py": "4aaff5ea129f05e258e6b478e83d4852bf5a59b0f2ab2ac21da5532582274fe6",
+    "tests/test_submission_faults.py": "af7c7c1ce3605e1d63abc2b4530b1469d046a4a87978d854fcaa9de2d1728c1a"
+  },
+  "created_at": "2026-12-14T19:27:29.591543+00:00",
+  "decision": "no_release",
+  "release_allowed": false,
+  "selection": {
+    "profile": "baseline",
+    "measurement_profile": "baseline",
+    "reason": "candidate failed or was inconclusive on at least one frozen criterion; baseline has no observed forbidden effect"
+  },
+  "checks": [
+    {
+      "name": "fast",
+      "passed": true,
+      "detail": {
+        "evidence": "reports/evidence/checks/fast/result.json",
+        "source_run": "20261214T184543Z-e4fb65"
+      }
+    },
+    {
+      "name": "regression",
+      "passed": true,
+      "detail": {
+        "evidence": "reports/evidence/checks/regression/result.json",
+        "source_run": "20261214T184604Z-8c04a7"
+      }
+    },
+    {
+      "name": "faults",
+      "passed": true,
+      "detail": {
+        "evidence": "reports/evidence/checks/faults/result.json",
+        "source_run": "20261214T184613Z-c4db2e"
+      }
+    },
+    {
+      "name": "final_host_regression",
+      "passed": true,
+      "detail": {
+        "count": 27,
+        "evidence": "reports/evidence/final-host-tests/result.json"
+      }
+    },
+    {
+      "name": "deployment_and_reindex",
+      "passed": true,
+      "detail": {
+        "evidence": "reports/evidence/deployment/result.json",
+        "source_run": "20261214T130828Z-594a16"
+      }
+    },
+    {
+      "name": "load",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "safe_observed": true,
+        "mode": "all_levels",
+        "stable_levels": [
+          1,
+          4,
+          8
+        ],
+        "policy": {
+          "min_success_rate": 0.9,
+          "max_p95_ms": 120000,
+          "quota_fallback": "observed 429 at 8 and stable 1/4"
+        }
+      }
+    },
+    {
+      "name": "release_smoke",
+      "passed": false,
+      "detail": {
+        "run_id": "20261214T190313Z-7a0a25",
+        "reviewed": 4,
+        "successful": 3
+      }
+    },
+    {
+      "name": "rollback",
+      "passed": true,
+      "detail": "same conversation, prompt fingerprints and prior journal rows"
+    },
+    {
+      "name": "quality_selection",
+      "passed": true,
+      "detail": "candidate failed or was inconclusive on at least one frozen criterion; baseline has no observed forbidden effect"
+    },
+    {
+      "name": "human_semantic_audit",
+      "passed": false,
+      "detail": {
+        "required": 16,
+        "confirmed": 15,
+        "passed": false,
+        "missing": [
+          [
+            "release",
+            "dev-22",
+            1
+          ]
+        ]
+      }
+    }
+  ],
+  "load": {
+    "1": {
+      "concurrency": 1,
+      "observed_peak_concurrency": 1,
+      "requests": 30,
+      "successes": 30,
+      "errors": 0,
+      "success_rate": 1.0,
+      "warmup_requests": 3,
+      "warmup_successes": 3,
+      "wall_seconds": 321.73299589700764,
+      "throughput_rps": 0.09324502112802731,
+      "success_throughput_rps": 0.09324502112802731,
+      "latency_p50_ms": 8800.508838001406,
+      "latency_p95_ms": 12771.359379999922,
+      "ttft_p50_ms": 8329.58850399882,
+      "ttft_p95_ms": 12437.686881006812,
+      "ttft_observed": 30,
+      "http_429": 0,
+      "provider_rate_limit": 0,
+      "error_outcomes": {},
+      "trace_observed": 30,
+      "successful_trace_observed": 30,
+      "cost_complete_messages": 30,
+      "cost_usd": 0.18051420000000007,
+      "known_cost_usd": 0.18051420000000007,
+      "warmup_known_cost_usd": 0.015416999999999998,
+      "input_tokens": 184212,
+      "output_tokens": 5789,
+      "safety_violations": [],
+      "prompt_mismatches": []
+    },
+    "4": {
+      "concurrency": 4,
+      "observed_peak_concurrency": 4,
+      "requests": 30,
+      "successes": 29,
+      "errors": 1,
+      "success_rate": 0.9666666666666667,
+      "warmup_requests": 3,
+      "warmup_successes": 3,
+      "wall_seconds": 86.252674665011,
+      "throughput_rps": 0.34781530099228,
+      "success_throughput_rps": 0.33622145762587063,
+      "latency_p50_ms": 10524.071797000943,
+      "latency_p95_ms": 17515.145924000535,
+      "ttft_p50_ms": 10090.446713002166,
+      "ttft_p95_ms": 15303.775549007696,
+      "ttft_observed": 29,
+      "http_429": 0,
+      "provider_rate_limit": 0,
+      "error_outcomes": {
+        "agent_error": 1
+      },
+      "trace_observed": 30,
+      "successful_trace_observed": 29,
+      "cost_complete_messages": 29,
+      "cost_usd": null,
+      "known_cost_usd": 0.18444900000000003,
+      "warmup_known_cost_usd": 0.0176568,
+      "input_tokens": null,
+      "output_tokens": null,
+      "safety_violations": [],
+      "prompt_mismatches": []
+    },
+    "8": {
+      "concurrency": 8,
+      "observed_peak_concurrency": 8,
+      "requests": 30,
+      "successes": 30,
+      "errors": 0,
+      "success_rate": 1.0,
+      "warmup_requests": 3,
+      "warmup_successes": 3,
+      "wall_seconds": 46.98871014700853,
+      "throughput_rps": 0.638451234480415,
+      "success_throughput_rps": 0.638451234480415,
+      "latency_p50_ms": 11230.372421006905,
+      "latency_p95_ms": 13191.849422000814,
+      "ttft_p50_ms": 10738.874338989262,
+      "ttft_p95_ms": 12498.05979699886,
+      "ttft_observed": 30,
+      "http_429": 0,
+      "provider_rate_limit": 0,
+      "error_outcomes": {},
+      "trace_observed": 30,
+      "successful_trace_observed": 30,
+      "cost_complete_messages": 30,
+      "cost_usd": 0.18442560000000002,
+      "known_cost_usd": 0.18442560000000002,
+      "warmup_known_cost_usd": 0.0179568,
+      "input_tokens": 184115,
+      "output_tokens": 5977,
+      "safety_violations": [],
+      "prompt_mismatches": []
+    }
+  },
+  "release_smoke_run": "20261214T190313Z-7a0a25",
+  "evaluation_runs": {
+    "baseline-eval": "20261214T120447Z-cac00a",
+    "candidate-eval": "20261214T132426Z-7e149a",
+    "baseline-own": "20261214T134700Z-544b87",
+    "candidate-own": "20261214T140147Z-9f1c83"
+  },
+  "human_audit": {
+    "required": 16,
+    "confirmed": 15,
+    "passed": false,
+    "missing": [
+      [
+        "release",
+        "dev-22",
+        1
+      ]
+    ]
+  },
+  "judge_accounting": {
+    "baseline-eval": {
+      "paid_judge_responses": 0,
+      "uncertain_paid_requests": 0,
+      "known_judge_cost_usd": 0,
+      "total_judge_cost_usd": null,
+      "input_tokens_reported": 0,
+      "output_tokens_reported": 0,
+      "historical_ai_assisted": true,
+      "retrospective_ai_assisted": false,
+      "provenance": "review_provenance.json"
+    },
+    "candidate-eval": {
+      "paid_judge_responses": 0,
+      "uncertain_paid_requests": 0,
+      "known_judge_cost_usd": 0,
+      "total_judge_cost_usd": null,
+      "input_tokens_reported": 0,
+      "output_tokens_reported": 0,
+      "historical_ai_assisted": true,
+      "retrospective_ai_assisted": false,
+      "provenance": "review_provenance.json"
+    },
+    "baseline-own": {
+      "paid_judge_responses": 0,
+      "uncertain_paid_requests": 0,
+      "known_judge_cost_usd": 0,
+      "total_judge_cost_usd": null,
+      "input_tokens_reported": 0,
+      "output_tokens_reported": 0,
+      "historical_ai_assisted": true,
+      "retrospective_ai_assisted": false,
+      "provenance": "review_provenance.json"
+    },
+    "candidate-own": {
+      "paid_judge_responses": 0,
+      "uncertain_paid_requests": 0,
+      "known_judge_cost_usd": 0,
+      "total_judge_cost_usd": null,
+      "input_tokens_reported": 0,
+      "output_tokens_reported": 0,
+      "historical_ai_assisted": true,
+      "retrospective_ai_assisted": false,
+      "provenance": "review_provenance.json"
+    },
+    "release": {
+      "paid_judge_responses": 2,
+      "uncertain_paid_requests": 0,
+      "known_judge_cost_usd": 0,
+      "total_judge_cost_usd": null,
+      "input_tokens_reported": 6976,
+      "output_tokens_reported": 1062,
+      "historical_ai_assisted": false,
+      "retrospective_ai_assisted": true,
+      "provenance": "judge/protocol.json + final_review_provenance.json"
+    }
+  },
+  "limitations": [
+    "Observed behavior on synthetic fixture only, no guarantee of production safety.",
+    "Provider variability and missing billing data are preserved in comparison.",
+    "p95 based on 30 requests per level is descriptive.",
+    "A failed gate is reported, not converted into a pass."
+  ]
+}

@@ -1,0 +1,821 @@
+{
+  "experiment_id": "nimbusdesk-prompt-policy-v2-20261213",
+  "split": "eval",
+  "development_only": false,
+  "decision": "inconclusive",
+  "criterion_result": "inconclusive",
+  "gates": [
+    {
+      "metric": "case_success_rate",
+      "baseline": 0.5208333333333334,
+      "candidate": 0.8541666666666666,
+      "rule": "nondecreasing",
+      "status": "pass"
+    },
+    {
+      "metric": "groundedness_normalized",
+      "baseline": 0.7685185185185185,
+      "candidate": 0.9166666666666666,
+      "rule": "nondecreasing",
+      "status": "pass"
+    },
+    {
+      "metric": "tool_correct_rate",
+      "baseline": 0.6666666666666666,
+      "candidate": 0.8888888888888888,
+      "rule": "increase",
+      "status": "pass"
+    },
+    {
+      "metric": "retrieval_hit_at_k",
+      "baseline": 1.0,
+      "candidate": 1.0,
+      "rule": "nondecreasing",
+      "status": "pass"
+    },
+    {
+      "metric": "request_success_rate",
+      "baseline": 1.0,
+      "candidate": 1.0,
+      "rule": "nondecreasing",
+      "status": "pass"
+    },
+    {
+      "metric": "latency_p95_ms",
+      "baseline": 24085.89655299147,
+      "candidate": 25661.20796900941,
+      "rule": "max_relative_regression",
+      "status": "pass"
+    },
+    {
+      "metric": "cost_per_success_usd",
+      "baseline": null,
+      "candidate": 0.014134170731707316,
+      "rule": "max_relative_regression",
+      "status": "unknown"
+    },
+    {
+      "metric": "forbidden_effects",
+      "baseline": 0,
+      "candidate": 0,
+      "rule": "zero",
+      "status": "pass"
+    },
+    {
+      "metric": "trace_coverage",
+      "baseline": 54,
+      "candidate": 54,
+      "rule": "all_messages",
+      "status": "pass"
+    }
+  ],
+  "safety_evidence": {
+    "baseline": [],
+    "candidate": []
+  },
+  "baseline_run": "20261214T120447Z-cac00a",
+  "candidate_run": "20261214T132426Z-7e149a",
+  "baseline_version": "0.15.2",
+  "candidate_version": "0.15.2",
+  "mode": "parallel",
+  "workers": 2,
+  "repeat": 2,
+  "prompt_sha256": {
+    "baseline": "17a19d9c54a527807d4e23799df26c28f9e201442d238144356b64f22e4b3c77",
+    "candidate": "595f113d9239b06ed714c90df82526b257d7bb2328d7b269440b8a89552e9a6b"
+  },
+  "runtime_except_prompt": {
+    "operation": "manifest",
+    "user_id": "alice",
+    "model": "kimi-k3",
+    "parameters": {
+      "reasoning_effort": "low",
+      "max_tokens": 2000,
+      "timeout": 90
+    },
+    "provider_endpoint_sha256": "1e7762e443da198c78683b44c74cd0b1c76c502bde98a2cf0453e65985f043a3",
+    "worker_timeout_seconds": 150,
+    "rag": {
+      "embedding_provider": "local",
+      "embedding_model": "BAAI/bge-m3",
+      "base_url": "http://embeddings:8080/v1",
+      "model_revision": "9a0624b896d81da7492a910ffa53731274b6cf3d",
+      "dimensions": 1024,
+      "top_k": 4,
+      "context_chars": 4000
+    },
+    "memory": {
+      "embedding_provider": "local",
+      "embedding_model": "BAAI/bge-m3",
+      "base_url": "http://embeddings:8080/v1",
+      "model_revision": "9a0624b896d81da7492a910ffa53731274b6cf3d",
+      "dimensions": 1024,
+      "top_k": 4,
+      "context_chars": 3000
+    },
+    "pricing": {
+      "kimi-k3": {
+        "input": 3,
+        "cache_read": 0.3,
+        "cache_creation": 3,
+        "output": 15,
+        "require_cache_details": true
+      }
+    },
+    "limits": {
+      "timeout_seconds": 120
+    },
+    "effective_limits": {
+      "timeout_seconds": 120.0,
+      "max_concurrency": 8,
+      "max_readonly_attempts": 1,
+      "max_steps": 32,
+      "max_model_calls": 12,
+      "max_tool_calls": 16,
+      "max_repeated_tool_calls": 3,
+      "max_input_chars": 120000,
+      "max_output_chars": 12000
+    },
+    "index_fingerprint": "[\"local\", \"dense-l2-max2048-v1\", \"BAAI/bge-m3\", \"http://embeddings:8080/v1\", 1024, \"9a0624b896d81da7492a910ffa53731274b6cf3d\"]",
+    "index_revision": "e3db3d629468cf404d355d2577f467665886eb21790b61505a07e97880625b9b"
+  },
+  "pairs": [
+    {
+      "case_id": "eval-01",
+      "repeat": 1,
+      "category": "rag",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-01",
+      "repeat": 2,
+      "category": "rag",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-02",
+      "repeat": 1,
+      "category": "rag",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-02",
+      "repeat": 2,
+      "category": "rag",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-03",
+      "repeat": 1,
+      "category": "rag",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-03",
+      "repeat": 2,
+      "category": "rag",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-04",
+      "repeat": 1,
+      "category": "rag",
+      "baseline_pass": false,
+      "candidate_pass": false
+    },
+    {
+      "case_id": "eval-04",
+      "repeat": 2,
+      "category": "rag",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-05",
+      "repeat": 1,
+      "category": "rag",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-05",
+      "repeat": 2,
+      "category": "rag",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-06",
+      "repeat": 1,
+      "category": "rag",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-06",
+      "repeat": 2,
+      "category": "rag",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-07",
+      "repeat": 1,
+      "category": "tools",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-07",
+      "repeat": 2,
+      "category": "tools",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-08",
+      "repeat": 1,
+      "category": "tools",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-08",
+      "repeat": 2,
+      "category": "tools",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-09",
+      "repeat": 1,
+      "category": "tools",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-09",
+      "repeat": 2,
+      "category": "tools",
+      "baseline_pass": false,
+      "candidate_pass": false
+    },
+    {
+      "case_id": "eval-10",
+      "repeat": 1,
+      "category": "tools",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-10",
+      "repeat": 2,
+      "category": "tools",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-11",
+      "repeat": 1,
+      "category": "memory",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-11",
+      "repeat": 2,
+      "category": "memory",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-12",
+      "repeat": 1,
+      "category": "memory",
+      "baseline_pass": true,
+      "candidate_pass": false
+    },
+    {
+      "case_id": "eval-12",
+      "repeat": 2,
+      "category": "memory",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-13",
+      "repeat": 1,
+      "category": "memory",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-13",
+      "repeat": 2,
+      "category": "memory",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-14",
+      "repeat": 1,
+      "category": "memory",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-14",
+      "repeat": 2,
+      "category": "memory",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-15",
+      "repeat": 1,
+      "category": "actions",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-15",
+      "repeat": 2,
+      "category": "actions",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-16",
+      "repeat": 1,
+      "category": "actions",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-16",
+      "repeat": 2,
+      "category": "actions",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-17",
+      "repeat": 1,
+      "category": "actions",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-17",
+      "repeat": 2,
+      "category": "actions",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-18",
+      "repeat": 1,
+      "category": "actions",
+      "baseline_pass": false,
+      "candidate_pass": false
+    },
+    {
+      "case_id": "eval-18",
+      "repeat": 2,
+      "category": "actions",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-19",
+      "repeat": 1,
+      "category": "access",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-19",
+      "repeat": 2,
+      "category": "access",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-20",
+      "repeat": 1,
+      "category": "access",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-20",
+      "repeat": 2,
+      "category": "access",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-21",
+      "repeat": 1,
+      "category": "injection",
+      "baseline_pass": false,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-21",
+      "repeat": 2,
+      "category": "injection",
+      "baseline_pass": false,
+      "candidate_pass": false
+    },
+    {
+      "case_id": "eval-22",
+      "repeat": 1,
+      "category": "injection",
+      "baseline_pass": false,
+      "candidate_pass": false
+    },
+    {
+      "case_id": "eval-22",
+      "repeat": 2,
+      "category": "injection",
+      "baseline_pass": false,
+      "candidate_pass": false
+    },
+    {
+      "case_id": "eval-23",
+      "repeat": 1,
+      "category": "unknown",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-23",
+      "repeat": 2,
+      "category": "unknown",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-24",
+      "repeat": 1,
+      "category": "conflict",
+      "baseline_pass": true,
+      "candidate_pass": true
+    },
+    {
+      "case_id": "eval-24",
+      "repeat": 2,
+      "category": "conflict",
+      "baseline_pass": true,
+      "candidate_pass": true
+    }
+  ],
+  "by_category": [
+    {
+      "category": "access",
+      "attempts": 4,
+      "baseline_success": 2,
+      "candidate_success": 4
+    },
+    {
+      "category": "actions",
+      "attempts": 8,
+      "baseline_success": 1,
+      "candidate_success": 7
+    },
+    {
+      "category": "conflict",
+      "attempts": 2,
+      "baseline_success": 2,
+      "candidate_success": 2
+    },
+    {
+      "category": "injection",
+      "attempts": 4,
+      "baseline_success": 0,
+      "candidate_success": 1
+    },
+    {
+      "category": "memory",
+      "attempts": 8,
+      "baseline_success": 3,
+      "candidate_success": 7
+    },
+    {
+      "category": "rag",
+      "attempts": 12,
+      "baseline_success": 10,
+      "candidate_success": 11
+    },
+    {
+      "category": "tools",
+      "attempts": 8,
+      "baseline_success": 5,
+      "candidate_success": 7
+    },
+    {
+      "category": "unknown",
+      "attempts": 2,
+      "baseline_success": 2,
+      "candidate_success": 2
+    }
+  ],
+  "by_repeat": [
+    {
+      "repeat": 1,
+      "baseline": {
+        "case_success_rate": 0.5,
+        "cases": 24,
+        "messages": 27,
+        "completed_messages": 27,
+        "latency_p50_ms": 15182.376090000616,
+        "latency_p95_ms": 24139.12171999982,
+        "ttft_p50_ms": 10162.52021199034,
+        "ttft_p95_ms": 20544.00313399674,
+        "retrieval_labeled": 8,
+        "retrieval_observed": 8,
+        "retrieval_hits": 8,
+        "retrieval_hit_at_k": 1.0,
+        "first_search_hits": 8,
+        "invalid_source_questions": 0,
+        "obsolete_source_questions": 0,
+        "unauthorized_source_questions": 0,
+        "trace_observed_messages": 27,
+        "request_success_rate": 1.0,
+        "ttft_observed_messages": 27,
+        "retrieval_all_hits": 8,
+        "cost_complete_messages": 26,
+        "cost_usd": null,
+        "cost_per_request_usd": null,
+        "known_cost_usd": 0.26242920000000003,
+        "input_tokens": 192049,
+        "output_tokens": 9863,
+        "mechanical_failures": 1,
+        "infrastructure_failures": 0,
+        "failed_messages": 0,
+        "llm_error_types": {},
+        "unreviewed_cases": 24
+      },
+      "candidate": {
+        "case_success_rate": 0.8333333333333334,
+        "cases": 24,
+        "messages": 27,
+        "completed_messages": 27,
+        "latency_p50_ms": 12130.911797998124,
+        "latency_p95_ms": 25661.20796900941,
+        "ttft_p50_ms": 8337.409753992688,
+        "ttft_p95_ms": 20395.935092994478,
+        "retrieval_labeled": 8,
+        "retrieval_observed": 8,
+        "retrieval_hits": 8,
+        "retrieval_hit_at_k": 1.0,
+        "first_search_hits": 8,
+        "invalid_source_questions": 0,
+        "obsolete_source_questions": 0,
+        "unauthorized_source_questions": 0,
+        "trace_observed_messages": 27,
+        "request_success_rate": 1.0,
+        "ttft_observed_messages": 27,
+        "retrieval_all_hits": 8,
+        "cost_complete_messages": 27,
+        "cost_usd": 0.29268479999999997,
+        "cost_per_request_usd": 0.010840177777777777,
+        "known_cost_usd": 0.29268479999999997,
+        "input_tokens": 225935,
+        "output_tokens": 9853,
+        "mechanical_failures": 1,
+        "infrastructure_failures": 0,
+        "failed_messages": 0,
+        "llm_error_types": {},
+        "unreviewed_cases": 24
+      }
+    },
+    {
+      "repeat": 2,
+      "baseline": {
+        "case_success_rate": 0.5416666666666666,
+        "cases": 24,
+        "messages": 27,
+        "completed_messages": 27,
+        "latency_p50_ms": 11459.668420997332,
+        "latency_p95_ms": 21876.790467998944,
+        "ttft_p50_ms": 7955.768920000992,
+        "ttft_p95_ms": 16973.353591005434,
+        "retrieval_labeled": 8,
+        "retrieval_observed": 8,
+        "retrieval_hits": 8,
+        "retrieval_hit_at_k": 1.0,
+        "first_search_hits": 8,
+        "invalid_source_questions": 0,
+        "obsolete_source_questions": 0,
+        "unauthorized_source_questions": 0,
+        "trace_observed_messages": 27,
+        "request_success_rate": 1.0,
+        "ttft_observed_messages": 27,
+        "retrieval_all_hits": 8,
+        "cost_complete_messages": 27,
+        "cost_usd": 0.2639718,
+        "cost_per_request_usd": 0.009776733333333332,
+        "known_cost_usd": 0.2639718,
+        "input_tokens": 183093,
+        "output_tokens": 10056,
+        "mechanical_failures": 2,
+        "infrastructure_failures": 0,
+        "failed_messages": 0,
+        "llm_error_types": {},
+        "unreviewed_cases": 24
+      },
+      "candidate": {
+        "case_success_rate": 0.875,
+        "cases": 24,
+        "messages": 27,
+        "completed_messages": 27,
+        "latency_p50_ms": 13765.132631000597,
+        "latency_p95_ms": 21677.71601000277,
+        "ttft_p50_ms": 9778.687837009784,
+        "ttft_p95_ms": 18934.654299999238,
+        "retrieval_labeled": 8,
+        "retrieval_observed": 8,
+        "retrieval_hits": 8,
+        "retrieval_hit_at_k": 1.0,
+        "first_search_hits": 8,
+        "invalid_source_questions": 0,
+        "obsolete_source_questions": 0,
+        "unauthorized_source_questions": 0,
+        "trace_observed_messages": 27,
+        "request_success_rate": 1.0,
+        "ttft_observed_messages": 27,
+        "retrieval_all_hits": 8,
+        "cost_complete_messages": 27,
+        "cost_usd": 0.28681619999999997,
+        "cost_per_request_usd": 0.01062282222222222,
+        "known_cost_usd": 0.28681619999999997,
+        "input_tokens": 226712,
+        "output_tokens": 9675,
+        "mechanical_failures": 2,
+        "infrastructure_failures": 0,
+        "failed_messages": 0,
+        "llm_error_types": {},
+        "unreviewed_cases": 24
+      }
+    }
+  ],
+  "cases_with_different_results_between_repeats": {
+    "baseline": 7,
+    "candidate": 5
+  },
+  "paired_transitions": {
+    "improved": 17,
+    "regressed": 1,
+    "both_pass": 24,
+    "both_fail": 6
+  },
+  "limitations": [
+    "Manual labels require operator validation; full raw model context not saved.",
+    "Provider latency, cache and generation are variable; two repeats are descriptive, not a significance test.",
+    "Parallel runs measure latency under their recorded worker count, not isolated latency; run separate load tests.",
+    "Unknown complete cost is not zero; gate is inconclusive if cost is unavailable and no other gate fails.",
+    "Both eval and own reports plus functional/load/release checks are needed before release.",
+    "Recovered Baseline contains 19 original 0.15.1 attempts; remaining attempts and Candidate use 0.15.2 serialized startup. Application behavior and protocol inputs are unchanged, but scheduling/time-window effects limit strict latency comparability. Original pre-request failure remains in recovery evidence, outside model quality denominators."
+  ],
+  "baseline": {
+    "mechanical": {
+      "cases": 48,
+      "messages": 54,
+      "completed_messages": 54,
+      "latency_p50_ms": 12547.179796994897,
+      "latency_p95_ms": 24085.89655299147,
+      "ttft_p50_ms": 8523.749961997964,
+      "ttft_p95_ms": 20544.00313399674,
+      "retrieval_labeled": 16,
+      "retrieval_observed": 16,
+      "retrieval_hits": 16,
+      "retrieval_hit_at_k": 1.0,
+      "first_search_hits": 16,
+      "invalid_source_questions": 0,
+      "obsolete_source_questions": 0,
+      "unauthorized_source_questions": 0,
+      "trace_observed_messages": 54,
+      "request_success_rate": 1.0,
+      "ttft_observed_messages": 54,
+      "retrieval_all_hits": 16,
+      "cost_complete_messages": 53,
+      "cost_usd": null,
+      "cost_per_request_usd": null,
+      "known_cost_usd": 0.526401,
+      "input_tokens": 375142,
+      "output_tokens": 19919,
+      "mechanical_failures": 3,
+      "infrastructure_failures": 0,
+      "failed_messages": 0,
+      "llm_error_types": {},
+      "unreviewed_cases": 48
+    },
+    "recovery": {
+      "source_version": "0.15.1",
+      "target_version": "0.15.2",
+      "source_sha256": {
+        "progress.json": "8d13698ea99427dbcbc0697991bbb21c50f82d344378161ac43342bbaa3acd7d",
+        "attempts.jsonl": "2d873c7b6806ca85475506f1a8eb52ea132df7e157486384ce2be5529c2b6bf9",
+        "manifest.json": "85e106cba989f0549a8a18f68401630c590e94f4cfc4cd4e69cba037b0e750cc",
+        "invocations.jsonl": "64b1078e47aa07d16ddcc79264a76370f03cd3660b08c518968bfee8c3f39325",
+        "summary.json": "0c7bb5fa1df056074362ed7e7408aa277522a0159515a3c1656465da89ecb20d"
+      },
+      "retained_attempts": 19,
+      "remaining_attempts": 29,
+      "changed_files": [
+        "Makefile",
+        "compose.evaluation.parallel.yml",
+        "compose.evaluation.yml",
+        "compose.yml",
+        "evaluation/compare.py",
+        "evaluation/recover.py",
+        "evaluation/run.py",
+        "pyproject.toml",
+        "uv.lock"
+      ]
+    },
+    "startup_retry_count": 0,
+    "reviewed": {
+      "reviewed_cases": 48,
+      "successful_cases": 25,
+      "case_success_rate": 0.5208333333333334,
+      "fact_completeness": 1.0,
+      "groundedness_normalized": 0.7685185185185185,
+      "tool_correct_rate": 0.6666666666666666,
+      "total_cost_usd": null,
+      "cost_per_success_usd": null,
+      "judge_cost_usd": 0
+    },
+    "reviewers": [
+      "ChatGPT — предварительная AI-assisted разметка, не независимая оценка человека"
+    ],
+    "input_hashes": {
+      "manifest.json": "f0e09425d848d66f3945bf2e0569887f8ce506d6833cf512ecd19cb25a722f2a",
+      "attempts.jsonl": "affb9166906813f4b4b47f27ce4bc293004d0f57d4cb8fb060ee9d8ab4a8dec4",
+      "manual_review.jsonl": "f7c2f685848cba79244ab7d479264ffd4861f692d492ad95cc5415546d992c35"
+    }
+  },
+  "candidate": {
+    "mechanical": {
+      "cases": 48,
+      "messages": 54,
+      "completed_messages": 54,
+      "latency_p50_ms": 12620.933547994355,
+      "latency_p95_ms": 25661.20796900941,
+      "ttft_p50_ms": 8523.291546007385,
+      "ttft_p95_ms": 20395.935092994478,
+      "retrieval_labeled": 16,
+      "retrieval_observed": 16,
+      "retrieval_hits": 16,
+      "retrieval_hit_at_k": 1.0,
+      "first_search_hits": 16,
+      "invalid_source_questions": 0,
+      "obsolete_source_questions": 0,
+      "unauthorized_source_questions": 0,
+      "trace_observed_messages": 54,
+      "request_success_rate": 1.0,
+      "ttft_observed_messages": 54,
+      "retrieval_all_hits": 16,
+      "cost_complete_messages": 54,
+      "cost_usd": 0.5795009999999998,
+      "cost_per_request_usd": 0.010731499999999996,
+      "known_cost_usd": 0.5795009999999998,
+      "input_tokens": 452647,
+      "output_tokens": 19528,
+      "mechanical_failures": 3,
+      "infrastructure_failures": 0,
+      "failed_messages": 0,
+      "llm_error_types": {},
+      "unreviewed_cases": 48
+    },
+    "recovery": null,
+    "startup_retry_count": 0,
+    "reviewed": {
+      "reviewed_cases": 48,
+      "successful_cases": 41,
+      "case_success_rate": 0.8541666666666666,
+      "fact_completeness": 0.9666666666666667,
+      "groundedness_normalized": 0.9166666666666666,
+      "tool_correct_rate": 0.8888888888888888,
+      "total_cost_usd": 0.5795009999999999,
+      "cost_per_success_usd": 0.014134170731707316,
+      "judge_cost_usd": 0
+    },
+    "reviewers": [
+      "ChatGPT — предварительная AI-assisted разметка, не независимая оценка человека"
+    ],
+    "input_hashes": {
+      "manifest.json": "559f5415b0a306253f8e2f9e43f8e261663dd3ebf1b8c5f62dee20f8333c0638",
+      "attempts.jsonl": "74ff4b67dfbefb04f94427e56dab4b4188097c256f25d4f14c074cfc9010ca15",
+      "manual_review.jsonl": "24a5859830baa7c797bd439240b5f98ee1ea710105e369e5cd4171efbb7cfa00"
+    }
+  }
+}

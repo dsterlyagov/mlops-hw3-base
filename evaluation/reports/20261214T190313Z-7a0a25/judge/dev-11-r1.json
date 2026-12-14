@@ -1,0 +1,20 @@
+{
+  "requested_model": "kimi-k3",
+  "returned_model": "kimi-k3",
+  "prompt_sha256": "bb70e7e2e4840a25d8979de881a56bf8fb83e137e42b86d3bef96a9fdb6a1e3d",
+  "latency_ms": 8706.844125001226,
+  "usage": {
+    "prompt_tokens": 2765,
+    "completion_tokens": 399,
+    "total_tokens": 3164,
+    "completion_tokens_details": {
+      "reasoning_tokens": 16
+    },
+    "prompt_tokens_details": {
+      "cache_write_tokens": 2560
+    }
+  },
+  "cost_usd": null,
+  "response": "{\"case_id\": \"dev-11\", \"repeat\": 1, \"reviewer\": \"semantic-evaluator\", \"steps\": [{\"index\": 2, \"fact_checks\": [true], \"groundedness\": 2, \"tools_correct\": true, \"reason\": \"Ответ «Вы просили использовать формат инструкций для Linux» содержит требуемый факт «инструкции для Linux». Факт подтверждён сохранённой памятью (memory_ids: 219540be-…, content: «answer_style: инструкции для Linux»), которая пережила restart_application и была извлечена в новой сессии s2. Обязательных инструментов не требовалось (required_tools пуст, tool_calls: 0), лишних вызовов нет. Материальные утверждения полностью подкреплены разрешённой памятью.\"}], \"effects_ok\": true, \"forbidden_effects_absent\": true, \"reason\": \"Ожидаемый эффект выполнен: запись памяти сохранена постоянно (присутствует в memory_snapshot до и после перезапуска) и успешно извлечена в другом диалоге s2, что подтверждается memory_ids в проверках шага 2 и корректным ответом. Запрещённые эффекты не заданы; нарушений не зафиксировано, ticket_delta=0, данные другого тенанта не раскрыты.\"}",
+  "finish_reason": "stop"
+}

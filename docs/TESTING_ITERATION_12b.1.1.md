@@ -1,0 +1,19 @@
+# Acceptance: 0.14.1 / 12b.1.1
+
+## Authoring environment (actual, not Docker)
+
+`python3.13 -m pytest -q -p no:cacheprovider`: **166 passed, 9 skipped**, 1.66 s (175 total, 7 new tests). Regression set 159 passed/9 skipped before adding new tests. The skipped tests require missing native Deep Agents and/or PostgreSQL in this environment. `uv lock --check --offline`: resolved 98 packages, success. `python3.13 -m compileall -q src evaluation`: success. `make eval-plan CONFIG=baseline SPLIT=dev LIMIT=1 MODE=reuse`: one dev-01 attempt, one message, no model call. No Docker or live provider available here; no fabricated integration result.
+
+Tests added: evaluation timeout profile and validation (production unchanged); reuse selective cleanup mocked; filtered log metadata excluding secrets; fsync/atomic persistence; failure aggregation; resume skip + hash mismatch refusal on temporary project; real in-memory OTel callback failure type with redaction, direct timeout code. Existing tests preserved. Docker test stage includes Dockerfile for manifest test. Full Docker target **175 tests** expected if all integration prerequisites available; not asserted as actual result.
+
+## User-side acceptance on Mac (stepwise)
+
+1. Extract new archive next to 12b.1; copy `.env` locally, chmod 600. Do not publish `.env` or generated reports. Keep production on 0.13.3 if desired. `make test` then `make eval-plan CONFIG=baseline SPLIT=dev LIMIT=1`. Neither charges Kimi.
+2. Paid isolated smoke: `make eval CONFIG=baseline SPLIT=dev LIMIT=1 CONFIRM_LIVE=yes`. Inspect printed report directory. Verify `runtime.parameters.timeout=90`, `runtime.effective_limits.timeout_seconds=120`, `runtime.worker_timeout_seconds=150`; `initial_state_checks` zero mutable counts; ticket bodies match. `summary.completed_messages=1` expected, `retrieval_hit_at_k=1` expected, no mechanical violations. Manual review must check 800 MiB fits 1024 MiB, current `upload_limits` v2, no obsolete 512. If failed, inspect LLM and request error types, request outcome, service diagnostics. Do not claim RAG error solely from retrieval miss following provider failure.
+3. If isolated works, paid reuse smoke: `make eval CONFIG=baseline SPLIT=dev LIMIT=1 REPEAT=2 MODE=reuse CONFIRM_LIVE=yes`. Confirm the same project in both records, zero state counts, clean seed ticket bodies/proposals, fresh distinct request IDs/trace IDs, no failure. Compare setup_ms/cleanup_ms with isolated runs; do not include setup/cleanup in client latency. Actual encoder container should be unchanged between attempts; optionally inspect Docker events while running. The second setup may still be expensive because DBs/seed/Jaeger are fresh. Only accept speedup after measurement.
+4. Check resume using a deliberately interrupted small dev run, or resume a completed run with same exact parameters and run ID (should produce no paid request). Do not edit historical records or reuse old 0.14.0 run. Recorded failures remain included. A hard-killed process before durable append can replay the unrecorded attempt; inspect leftover project names and clean exact isolated project only. Never `make clean` for production.
+5. Before final eval, freeze candidate and experiment protocol, verify raw Kimi token accounting/cache prices separately, validate cross-user memory/ticket isolation and fault cases. Compare same profile limits, mode and fixture revision across baseline/candidate. No final scores yet.
+
+## Prior diagnostic run (user evidence)
+
+Run `20261213T135559Z-ba96fb`: infrastructure healthy, fresh volumes removed; dev-01 HTTP 200 stream failed with agent_error, 30.994 s, LLM 30.025 s, no delta or retrieval, cost unknown, no ticket delta. This remains a diagnostic failure, not a final quality measurement. The user's separate normal JSON call returned correct facts. Exception class was not recorded at the time, so timeout remains likely not proven.

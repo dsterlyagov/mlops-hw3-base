@@ -1,0 +1,44 @@
+[project]
+name = "empath"
+version = "0.15.2"
+description = "Minimal Empath agent application scaffold"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "opentelemetry-api>=1.30,<2",
+    "opentelemetry-sdk>=1.30,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
+    "deepagents>=0.7.49,<0.8",
+    "httpx>=0.28,<1",
+    "fastapi>=0.115,<1",
+    "anyio>=4,<5",
+    "uvicorn>=0.34,<1",
+    "langchain>=1,<2",
+    "langgraph-checkpoint-postgres>=3,<4",
+    "psycopg[binary]>=3.2,<4",
+    "langchain-openai>=1,<2",
+    "langchain-moonshot>=0.1.0,<1",
+    "pydantic>=2,<3",
+    "pyyaml>=6,<7",
+    "python-dotenv>=1,<2",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1", "pre-commit>=4,<5"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

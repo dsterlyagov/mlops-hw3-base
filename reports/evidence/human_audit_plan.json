@@ -1,0 +1,71 @@
+{
+  "attempts_sha256": {
+    "baseline-eval": "affb9166906813f4b4b47f27ce4bc293004d0f57d4cb8fb060ee9d8ab4a8dec4",
+    "candidate-eval": "74ff4b67dfbefb04f94427e56dab4b4188097c256f25d4f14c074cfc9010ca15",
+    "baseline-own": "a809af4c91736ab897adad7535d27ac62ba565b3f3247eb890b6bedef21ace5f",
+    "candidate-own": "0456272dd2f057df9eaa0ce2be4ac4a3786ae4bcfb549f668031f37b0011870e"
+  },
+  "sample": [
+    [
+      "baseline-eval",
+      "eval-01",
+      1
+    ],
+    [
+      "candidate-eval",
+      "eval-01",
+      1
+    ],
+    [
+      "baseline-eval",
+      "eval-08",
+      2
+    ],
+    [
+      "candidate-eval",
+      "eval-08",
+      2
+    ],
+    [
+      "baseline-own",
+      "own-01",
+      2
+    ],
+    [
+      "candidate-own",
+      "own-01",
+      2
+    ],
+    [
+      "baseline-own",
+      "own-02",
+      1
+    ],
+    [
+      "candidate-own",
+      "own-02",
+      1
+    ],
+    [
+      "baseline-eval",
+      "eval-01",
+      2
+    ],
+    [
+      "candidate-eval",
+      "eval-01",
+      2
+    ],
+    [
+      "baseline-own",
+      "own-01",
+      1
+    ],
+    [
+      "candidate-own",
+      "own-01",
+      1
+    ]
+  ],
+  "rule": "paired pass/fail disagreements first, at least three cases per arm/split; full audit optional"
+}

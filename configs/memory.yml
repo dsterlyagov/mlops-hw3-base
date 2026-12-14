@@ -1,0 +1,19 @@
+model:
+  provider: openai
+  name: ${LLM_MODEL}
+  api_key_env: OPENAI_API_KEY
+agent:
+  system_prompt: prompts/rag.md
+  tools: [search_knowledge]
+rag:
+  embedding_model: ${EMBEDDING_MODEL}
+  api_key_env: OPENAI_API_KEY
+  dimensions: 1536
+  top_k: 4
+  context_chars: 4000
+memory:
+  embedding_model: ${EMBEDDING_MODEL}
+  api_key_env: OPENAI_API_KEY
+  dimensions: 1536
+  top_k: 4
+  context_chars: 3000

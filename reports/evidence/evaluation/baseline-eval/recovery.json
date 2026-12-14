@@ -1,0 +1,24 @@
+{
+  "source_version": "0.15.1",
+  "target_version": "0.15.2",
+  "source_sha256": {
+    "progress.json": "8d13698ea99427dbcbc0697991bbb21c50f82d344378161ac43342bbaa3acd7d",
+    "attempts.jsonl": "2d873c7b6806ca85475506f1a8eb52ea132df7e157486384ce2be5529c2b6bf9",
+    "manifest.json": "85e106cba989f0549a8a18f68401630c590e94f4cfc4cd4e69cba037b0e750cc",
+    "invocations.jsonl": "64b1078e47aa07d16ddcc79264a76370f03cd3660b08c518968bfee8c3f39325",
+    "summary.json": "0c7bb5fa1df056074362ed7e7408aa277522a0159515a3c1656465da89ecb20d"
+  },
+  "retained_attempts": 19,
+  "remaining_attempts": 29,
+  "changed_files": [
+    "Makefile",
+    "compose.evaluation.parallel.yml",
+    "compose.evaluation.yml",
+    "compose.yml",
+    "evaluation/compare.py",
+    "evaluation/recover.py",
+    "evaluation/run.py",
+    "pyproject.toml",
+    "uv.lock"
+  ]
+}

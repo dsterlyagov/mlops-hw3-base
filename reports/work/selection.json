@@ -1,0 +1,5 @@
+{
+  "profile": "baseline",
+  "measurement_profile": "baseline",
+  "reason": "candidate failed or was inconclusive on at least one frozen criterion; baseline has no observed forbidden effect"
+}

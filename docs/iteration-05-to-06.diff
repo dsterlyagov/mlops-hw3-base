@@ -1,0 +1,297 @@
+--- /dev/null
++++ b/src/empath/api.py
+@@ -0,0 +1,115 @@
++"""Stateless HTTP adapter for the native agent graph."""
++
++import asyncio
++import json
++import os
++from collections.abc import AsyncIterator
++from contextlib import aclosing
++from pathlib import Path
++from uuid import uuid4
++
++from fastapi import FastAPI, HTTPException
++from fastapi.exceptions import RequestValidationError
++from fastapi.responses import JSONResponse, StreamingResponse
++from starlette.concurrency import run_in_threadpool
++
++from empath.agent.factory import build_input, create_agent
++from empath.config import load_config
++from empath.schemas import ChatRequest, ChatResponse
++
++
++def _text(message) -> str:
++    content = message.content
++    if isinstance(content, str):
++        return content
++    return "".join(
++        block if isinstance(block, str) else block.get("text", "")
++        for block in content
++        if isinstance(block, str)
++        or (isinstance(block, dict) and block.get("type") == "text")
++    )
++
++
++def _final(state: dict) -> str:
++    message = state["messages"][-1]
++    if message.type != "ai" or getattr(message, "tool_calls", []):
++        raise ValueError("No final assistant message")
++    return _text(message)
++
++
++def _event(name: str, request_id: str, **data) -> str:
++    payload = json.dumps({"request_id": request_id, **data}, ensure_ascii=False)
++    return f"event: {name}\ndata: {payload}\n\n"
++
++
++async def stream_events(agent, payload: dict, request_id: str) -> AsyncIterator[str]:
++    """Emit root model text chunks and an authoritative final message."""
++    yield _event("request.started", request_id)
++    try:
++        final_state = None
++        async with aclosing(agent.astream(
++            payload, stream_mode=["messages", "values"], subgraphs=True, version="v2"
++        )) as events:
++            async for part in events:
++                if part["ns"]:
++                    continue
++                if part["type"] == "values":
++                    final_state = part["data"]
++                elif part["type"] == "messages":
++                    message, metadata = part["data"]
++                    if (message.type == "AIMessageChunk"
++                            and metadata.get("langgraph_node") == "model"):
++                        if text := _text(message):
++                            yield _event("message.delta", request_id, text=text)
++        text = _final(final_state)
++        yield _event("message.completed", request_id, text=text)
++        yield _event("request.completed", request_id)
++    except asyncio.CancelledError:
++        raise
++    except Exception:
++        yield _event("request.failed", request_id, code="agent_error")
++
++
++def create_app(config_path: Path | None = None) -> FastAPI:
++    app = FastAPI(title="Empath", version="0.7.0")
++    path = config_path or Path(os.getenv("EMPATH_CONFIG", "configs/default.yml"))
++
++    @app.exception_handler(RequestValidationError)
++    async def invalid_request(_request, _exc):
++        return JSONResponse(status_code=422, content={"detail": "Invalid request"})
++
++    @app.get("/health")
++    async def health():
++        return {"status": "ok"}
++
++    def prepare(prompt: str):
++        config = load_config(path)
++        return create_agent(config), build_input(config, prompt)
++
++    @app.post("/chat", response_model=ChatResponse)
++    async def chat(body: ChatRequest):
++        request_id = str(uuid4())
++        try:
++            agent, payload = await run_in_threadpool(prepare, body.prompt)
++            result = await agent.ainvoke(payload)
++            return ChatResponse(request_id=request_id, text=_final(result))
++        except Exception:
++            raise HTTPException(status_code=502, detail="Agent request failed") from None
++
++    @app.post("/chat/stream")
++    async def chat_stream(body: ChatRequest):
++        request_id = str(uuid4())
++        try:
++            agent, payload = await run_in_threadpool(prepare, body.prompt)
++        except Exception:
++            raise HTTPException(status_code=502, detail="Agent setup failed") from None
++        return StreamingResponse(
++            stream_events(agent, payload, request_id),
++            media_type="text/event-stream",
++            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
++        )
++
++    return app
++
++
++app = create_app()
+--- /dev/null
++++ b/src/empath/schemas.py
+@@ -0,0 +1,20 @@
++"""Public HTTP request and response contracts."""
++
++from pydantic import BaseModel, ConfigDict, Field, field_validator
++
++
++class ChatRequest(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++    prompt: str = Field(min_length=1, max_length=16000)
++
++    @field_validator("prompt")
++    @classmethod
++    def nonblank(cls, value: str) -> str:
++        if not value.strip():
++            raise ValueError("prompt must not be blank")
++        return value
++
++
++class ChatResponse(BaseModel):
++    request_id: str
++    text: str
+--- /dev/null
++++ b/tests/test_api.py
+@@ -0,0 +1,118 @@
++import asyncio
++import json
++from types import SimpleNamespace
++
++import pytest
++from fastapi.testclient import TestClient
++
++from empath.api import create_app, stream_events
++
++
++def message(content, kind="ai"):
++    return SimpleNamespace(content=content, type=kind)
++
++
++class FakeAgent:
++    async def ainvoke(self, payload):
++        return {"messages": [message(payload["prompt"])]}
++
++    async def astream(self, payload, **kwargs):
++        assert kwargs == {
++            "stream_mode": ["messages", "values"], "subgraphs": True, "version": "v2"
++        }
++        for ns, kind, content, node in [
++            (("child",), "AIMessageChunk", "child secret", "model"),
++            ((), "tool", "tool secret", "tools"),
++            ((), "AIMessageChunk", "hidden", "other"),
++            ((), "AIMessageChunk", [{"type": "reasoning", "text": "secret"}], "model"),
++            ((), "AIMessageChunk", "При", "model"),
++            ((), "AIMessageChunk", "вет", "model"),
++        ]:
++            yield {"type": "messages", "ns": ns,
++                   "data": (message(content, kind), {"langgraph_node": node})}
++        yield {"type": "values", "ns": (), "data": {"messages": [message("Привет")]}}
++
++
++@pytest.fixture
++def client(monkeypatch):
++    monkeypatch.setattr("empath.api.load_config", lambda path: object())
++    monkeypatch.setattr("empath.api.create_agent", lambda config: FakeAgent())
++    monkeypatch.setattr("empath.api.build_input", lambda config, prompt: {"prompt": prompt})
++    with TestClient(create_app()) as client:
++        yield client
++
++
++def test_health(client):
++    assert client.get("/health").json() == {"status": "ok"}
++
++
++def test_chat(client):
++    response = client.post("/chat", json={"prompt": "hello"})
++    assert response.status_code == 200
++    assert response.json()["text"] == "hello"
++    assert response.json()["request_id"]
++
++
++@pytest.mark.parametrize("body", [{}, {"prompt": "  "}, {"prompt": "a", "model": "x"}])
++def test_invalid_request(client, body):
++    assert client.post("/chat", json=body).status_code == 422
++    assert client.post("/chat/stream", json=body).status_code == 422
++
++
++def test_stream(client):
++    response = client.post("/chat/stream", json={"prompt": "hello"})
++    assert response.headers["content-type"].startswith("text/event-stream")
++    frames = [x.splitlines() for x in response.text.strip().split("\n\n")]
++    assert [x[0] for x in frames] == [
++        "event: request.started", "event: message.delta", "event: message.delta",
++        "event: message.completed", "event: request.completed",
++    ]
++    data = [json.loads(x[1][6:]) for x in frames]
++    assert len({x["request_id"] for x in data}) == 1
++    assert data[1]["text"] + data[2]["text"] == data[3]["text"] == "Привет"
++    assert "secret" not in response.text and "hidden" not in response.text
++
++
++def test_setup_error(client, monkeypatch):
++    def fail(_):
++        raise RuntimeError("secret")
++    monkeypatch.setattr("empath.api.create_agent", fail)
++    for path in ("/chat", "/chat/stream"):
++        response = client.post(path, json={"prompt": "hello"})
++        assert response.status_code == 502 and "secret" not in response.text
++
++
++def test_stream_error():
++    class Broken:
++        async def astream(self, *args, **kwargs):
++            yield {"type": "values", "ns": (), "data": {}}
++            raise RuntimeError("secret")
++
++    async def run():
++        return "".join([x async for x in stream_events(Broken(), {}, "r")])
++
++    result = asyncio.run(run())
++    assert "request.failed" in result and "secret" not in result
++    assert "request.completed" not in result
++
++
++def test_stream_close():
++    closed = []
++
++    class Agent:
++        async def astream(self, *args, **kwargs):
++            try:
++                yield {"type": "messages", "ns": (), "data": (
++                    message("first", "AIMessageChunk"), {"langgraph_node": "model"})}
++                await asyncio.sleep(60)
++            finally:
++                closed.append(True)
++
++    async def run():
++        stream = stream_events(Agent(), {}, "r")
++        await anext(stream)
++        assert "first" in await anext(stream)
++        await stream.aclose()
++
++    asyncio.run(run())
++    assert closed == [True]
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,10 +1,12 @@
+ [project]
+ name = "empath"
+-version = "0.6.0"
++version = "0.7.0"
+ description = "Minimal Empath agent application scaffold"
+ requires-python = ">=3.13,<3.14"
+ dependencies = [
+     "deepagents>=0.7.49,<0.8",
++    "fastapi>=0.115,<1",
++    "uvicorn>=0.34,<1",
+     "langchain>=1,<2",
+     "langchain-openai>=1,<2",
+     "pydantic>=2,<3",
+@@ -13,7 +15,7 @@
+ ]
+ 
+ [dependency-groups]
+-dev = ["pytest>=8,<10", "ruff>=0.11,<1", "pre-commit>=4,<5"]
++dev = ["httpx>=0.28,<1", "pytest>=8,<10", "ruff>=0.11,<1", "pre-commit>=4,<5"]
+ 
+ [build-system]
+ requires = ["setuptools>=77"]
+--- a/Makefile
++++ b/Makefile
+@@ -17,3 +17,7 @@
+ 
+ run:
+ 	uv run --locked python -m empath.main --config $(CONFIG) "$(PROMPT)"
++
++.PHONY: serve
++serve:
++	EMPATH_CONFIG=$(CONFIG) uv run --locked uvicorn empath.api:app --host 127.0.0.1 --port 8000

@@ -1,0 +1,30 @@
+{
+  "experiment_sha256": "e17d893f113129d08feeee31fe766e500ef98c59f79e96f0bb4b1526694b12f0",
+  "submission_revision": "1.0.0-rc3",
+  "application_version": "0.15.2",
+  "submission_files": {
+    "GNUmakefile": "ca8c7899c32b876458a8058cd04e2acc824332021188dc9ff85c5399883094a1",
+    "submission/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "submission/bundled.py": "6826cc093c065d327db6ebc90e4daaf67541494adf252d17a94fcd344afe825b",
+    "submission/checks.py": "c9ddb67c92826719ad95e164f227bd48305d685d61b5562937060c5ccd65eac1",
+    "submission/cli.py": "fad4c233103f66726e960778eb42fe152081d24fcb97531966de139ed7897642",
+    "submission/common.py": "1b5d63a004efca7e65428d9e56a476fc2e0fb7c0df27cb7ba98d08f20f372431",
+    "submission/deployment.py": "baaa24f10915459b574831ec80568742f06198ac40af42e19122cd35eb5ca5d2",
+    "submission/fault_trace.py": "f9eb150f0358e7773b65b17a0d23017683efd5e1c77c0f089d4d792d8d8ff820",
+    "submission/gate.py": "f5cdec61a32889af8099402bc0f36d49123885661b29f190df30ceff4e516c99",
+    "submission/import_evidence.py": "3320cd49cf106a5ce86178ec21bcd17620db8d687a056a2302e494947f956066",
+    "submission/legacy_rc1.json": "a285d78e2b1ea643e078122cc04de3b280b7da1676421b44751213618d9437ae",
+    "submission/legacy_rc2.json": "a7ccd25b896247ac624546848e48f82cfb83b7b4a3d32c343580bf8d81fcf323",
+    "submission/load.py": "d0b9c77dde24f0a5c57d9dc2a6772a07238f4cc1b7a9bacda922168f50b245d5",
+    "submission/load_client.py": "a428745b2e1d74117d5d0800b7e1dbe4d97fad284f2869cec3a4b352ddf5311a",
+    "submission/quality_report.py": "c1446f40346f6b31ab03283ccfd5cdab85751c9948047c03b27da471ffb6b216",
+    "submission/report.py": "5c78589b8fe257870abd6058732e8f6c3c393b57dea2e582ca68f589fc8e5b5b",
+    "submission/rollback.py": "332290e4adbf27c81737b6630382fcef4aadaf47c411e47b889dbf37196b918f",
+    "submission/semantic.py": "2a8f71104964c0c4287ea0ce86445c7c783910f3c497b663a67d5a3d4af4e206",
+    "submission/stages.py": "4206a833951b91b9fd128462733b9100d6a7de80b5146695bde739330e11faef",
+    "submission/tests/test_rc2.py": "1143b94e35ec7c1646a216d4e4e764547b32d2fac366c03520893b96acf5adcf",
+    "submission/tests/test_rc3.py": "85e71cc684d1577fe0eec38087eb88c3d0045e1bea8db637f0190a27a4ab0dc5",
+    "submission/tests/test_submission.py": "4aaff5ea129f05e258e6b478e83d4852bf5a59b0f2ab2ac21da5532582274fe6",
+    "tests/test_submission_faults.py": "af7c7c1ce3605e1d63abc2b4530b1469d046a4a87978d854fcaa9de2d1728c1a"
+  }
+}

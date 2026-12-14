@@ -1,0 +1,298 @@
+--- a/configs/default.yml
++++ b/configs/default.yml
+@@ -13,3 +13,11 @@
+     - calculate_sum
+   skills:
+     - calculation
++  subagents:
++    - name: calculation-assistant
++      description: Delegate arithmetic tasks requiring a calculation tool.
++      system_prompt: prompts/calculation.md
++      tools:
++        - calculate_sum
++      skills:
++        - calculation
+--- a/configs/local.yml
++++ b/configs/local.yml
+@@ -14,3 +14,11 @@
+     - calculate_sum
+   skills:
+     - calculation
++  subagents:
++    - name: calculation-assistant
++      description: Delegate arithmetic tasks requiring a calculation tool.
++      system_prompt: prompts/calculation.md
++      tools:
++        - calculate_sum
++      skills:
++        - calculation
+--- /dev/null
++++ b/prompts/calculation.md
+@@ -0,0 +1 @@
++You are a calculation specialist. Use the calculation skill and calculate_sum tool. Return the verified result with a CALC: prefix. Do not invent tool results.
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,6 +1,6 @@
+ [project]
+ name = "empath"
+-version = "0.5.0"
++version = "0.6.0"
+ description = "Minimal Empath agent application scaffold"
+ requires-python = ">=3.13,<3.14"
+ dependencies = [
+--- a/src/empath/agent/factory.py
++++ b/src/empath/agent/factory.py
+@@ -5,32 +5,55 @@
+ from empath.tools.example import calculate_sum
+ 
+ 
+-def create_agent(config: AppConfig):
+-    from deepagents import create_deep_agent
+-
++def _read_prompt(path: str) -> str:
+     try:
+-        prompt = (ROOT / config.agent.system_prompt).read_text(encoding="utf-8")
++        prompt = (ROOT / path).read_text(encoding="utf-8")
+     except (OSError, UnicodeError) as exc:
+         raise ConfigError("Cannot read system prompt") from exc
+     if not prompt.strip():
+         raise ConfigError("System prompt is empty")
+-    tools = [calculate_sum] if "calculate_sum" in config.agent.tools else []
++    return prompt
++
++
++def _agent_options(settings):
++    return {
++        "system_prompt": _read_prompt(settings.system_prompt),
++        "tools": [calculate_sum] if "calculate_sum" in settings.tools else [],
++        "skills": ["/skills/"] if settings.skills else [],
++    }
++
++
++def create_agent(config: AppConfig):
++    from deepagents import create_deep_agent
++
++    options = _agent_options(config.agent)
++    subagents = []
++    for child in config.agent.subagents:
++        spec = {
++            "name": child.name,
++            "description": child.description,
++            **_agent_options(child),
++        }
++        if child.model is not None:
++            spec["model"] = create_model(child.model)
++        subagents.append(spec)
+     return create_deep_agent(
+         model=create_model(config.model),
+-        system_prompt=prompt,
+-        tools=tools,
+-        skills=["/skills/"] if config.agent.skills else [],
++        **options,
++        subagents=subagents,
+     )
+ 
+ 
+ def build_input(config: AppConfig, prompt: str) -> dict:
+     """Seed only selected, trusted skill files into the graph state."""
+     payload = {"messages": [{"role": "user", "content": prompt}]}
+-    if config.agent.skills:
++    skills = sorted({name for agent in [config.agent, *config.agent.subagents]
++                     for name in agent.skills})
++    if skills:
+         from deepagents.backends.utils import create_file_data
+ 
+         files = {}
+-        for name in config.agent.skills:
++        for name in skills:
+             path = ROOT / "skills" / name / "SKILL.md"
+             try:
+                 content = path.read_text(encoding="utf-8")
+--- a/src/empath/config.py
++++ b/src/empath/config.py
+@@ -38,7 +38,7 @@
+         return self
+ 
+ 
+-class AgentConfig(BaseModel):
++class AgentSettings(BaseModel):
+     model_config = ConfigDict(extra="forbid")
+ 
+     system_prompt: str = "prompts/system.md"
+@@ -54,6 +54,30 @@
+             raise ValueError("duplicate skills")
+         if "calculation" in self.skills and "calculate_sum" not in self.tools:
+             raise ValueError("calculation skill requires calculate_sum")
++        return self
++
++
++class SubagentConfig(AgentSettings):
++    name: str = Field(pattern=r"^[a-z][a-z0-9-]*$", max_length=64)
++    description: str = Field(min_length=1)
++    system_prompt: str = "prompts/calculation.md"
++    model: ModelConfig | None = None
++
++    @model_validator(mode="after")
++    def validate_identity(self):
++        if self.name == "general-purpose" or not self.description.strip():
++            raise ValueError("invalid subagent identity")
++        return self
++
++
++class AgentConfig(AgentSettings):
++    subagents: list[SubagentConfig] = Field(default_factory=list)
++
++    @model_validator(mode="after")
++    def validate_subagents(self):
++        names = [agent.name for agent in self.subagents]
++        if len(names) != len(set(names)):
++            raise ValueError("duplicate subagents")
+         return self
+ 
+ 
+--- a/tests/test_agent.py
++++ b/tests/test_agent.py
+@@ -28,7 +28,7 @@
+     monkeypatch.setattr("empath.agent.factory.create_model", lambda _: model)
+     assert create_agent(config(prompt)) is factory.return_value
+     factory.assert_called_once_with(
+-        model=model, system_prompt="You are Empath.", tools=[], skills=[]
++        model=model, system_prompt="You are Empath.", tools=[], skills=[], subagents=[]
+     )
+ 
+ 
+--- a/tests/test_main.py
++++ b/tests/test_main.py
+@@ -7,7 +7,7 @@
+ 
+ 
+ def test_main(monkeypatch, capsys):
+-    monkeypatch.setattr("empath.main.load_config", lambda _: SimpleNamespace(agent=SimpleNamespace(skills=[])))
++    monkeypatch.setattr("empath.main.load_config", lambda _: SimpleNamespace(agent=SimpleNamespace(skills=[], subagents=[])))
+     model = Mock()
+     model.invoke.return_value = {"messages": [SimpleNamespace(content="hello")]}
+     monkeypatch.setattr("empath.main.create_agent", lambda _: model)
+@@ -25,7 +25,7 @@
+ 
+ 
+ def test_model_failure_is_safe(monkeypatch, capsys):
+-    monkeypatch.setattr("empath.main.load_config", lambda _: SimpleNamespace(agent=SimpleNamespace(skills=[])))
++    monkeypatch.setattr("empath.main.load_config", lambda _: SimpleNamespace(agent=SimpleNamespace(skills=[], subagents=[])))
+     model = Mock()
+     model.invoke.side_effect = RuntimeError("secret-key")
+     monkeypatch.setattr("empath.main.create_agent", lambda _: model)
+--- /dev/null
++++ b/tests/test_subagents.py
+@@ -0,0 +1,112 @@
++import sys
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++import pytest
++from pydantic import ValidationError
++
++from empath.agent.factory import build_input, create_agent
++from empath.config import AppConfig, ConfigError
++from empath.tools.example import calculate_sum
++
++
++def config(**overrides):
++    child = {
++        "name": "calculation-assistant",
++        "description": "Perform arithmetic",
++        "tools": ["calculate_sum"],
++        "skills": ["calculation"],
++        **overrides,
++    }
++    return AppConfig.model_validate({
++        "model": {"provider": "openai", "name": "parent", "api_key_env": "KEY"},
++        "agent": {"subagents": [child]},
++    })
++
++
++def mock_factory(monkeypatch):
++    factory = Mock()
++    monkeypatch.setitem(sys.modules, "deepagents", SimpleNamespace(create_deep_agent=factory))
++    return factory
++
++
++def test_inheritance_and_explicit_tools(monkeypatch):
++    factory = mock_factory(monkeypatch)
++    model = Mock(return_value=object())
++    monkeypatch.setattr("empath.agent.factory.create_model", model)
++    create_agent(config())
++    child = factory.call_args.kwargs["subagents"][0]
++    assert child["name"] == "calculation-assistant"
++    assert child["tools"] == [calculate_sum]
++    assert child["skills"] == ["/skills/"]
++    assert "model" not in child
++    assert factory.call_args.kwargs["tools"] == []
++    assert factory.call_args.kwargs["skills"] == []
++    model.assert_called_once()
++
++
++def test_override_model(monkeypatch):
++    factory = mock_factory(monkeypatch)
++    monkeypatch.setattr("empath.agent.factory.create_model", lambda cfg: cfg.name)
++    cfg = config(model={"provider": "openai_compatible", "name": "child",
++                        "base_url": "http://localhost:8000/v1", "api_key_env": "LOCAL"})
++    create_agent(cfg)
++    assert factory.call_args.kwargs["model"] == "parent"
++    assert factory.call_args.kwargs["subagents"][0]["model"] == "child"
++
++
++def test_seed_child_only(monkeypatch):
++    encode = Mock(return_value={"content": "encoded"})
++    monkeypatch.setitem(sys.modules, "deepagents.backends.utils", SimpleNamespace(create_file_data=encode))
++    assert set(build_input(config(), "add")["files"]) == {"/skills/calculation/SKILL.md"}
++    encode.assert_called_once()
++
++
++@pytest.mark.parametrize("overrides", [
++    {"name": "general-purpose"}, {"name": "../bad"}, {"description": " "},
++    {"tools": []}, {"skills": ["bad"]}, {"subagents": []},
++])
++def test_invalid_child(overrides):
++    with pytest.raises(ValidationError):
++        config(**overrides)
++
++
++def test_duplicate_child():
++    data = config().model_dump()
++    data["agent"]["subagents"] *= 2
++    with pytest.raises(ValidationError):
++        AppConfig.model_validate(data)
++
++
++def test_missing_child_prompt(monkeypatch, tmp_path):
++    factory = mock_factory(monkeypatch)
++    with pytest.raises(ConfigError):
++        create_agent(config(system_prompt=str(tmp_path / "missing.md")))
++    factory.assert_not_called()
++
++
++def test_native_delegation(monkeypatch):
++    pytest.importorskip("deepagents")
++    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
++    from langchain_core.messages import AIMessage, ToolMessage
++
++    class ToolCallingModel(FakeMessagesListChatModel):
++        def bind_tools(self, tools, **kwargs):
++            return self
++
++    parent = ToolCallingModel(responses=[
++        AIMessage(content="", tool_calls=[{"name": "task", "id": "delegate-1",
++            "args": {"description": "Add 12 and 7", "subagent_type": "calculation-assistant"}}]),
++        AIMessage(content="CALC: 19"),
++    ])
++    child = ToolCallingModel(responses=[
++        AIMessage(content="", tool_calls=[{"name": "calculate_sum", "id": "sum-1",
++            "args": {"a": 12, "b": 7}}]),
++        AIMessage(content="CALC: 19"),
++    ])
++    cfg = config(skills=[], model={"provider": "openai", "name": "child", "api_key_env": "KEY"})
++    monkeypatch.setattr("empath.agent.factory.create_model", lambda c: parent if c.name == "parent" else child)
++    result = create_agent(cfg).invoke(build_input(cfg, "Delegate arithmetic"))
++    assert any(isinstance(m, ToolMessage) and m.tool_call_id == "delegate-1"
++               and "CALC: 19" in str(m.content) for m in result["messages"])
++    assert result["messages"][-1].content == "CALC: 19"

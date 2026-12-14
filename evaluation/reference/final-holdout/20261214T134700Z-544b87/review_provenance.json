@@ -1,0 +1,10 @@
+{
+  "method": "historical ChatGPT-assisted preliminary assessment",
+  "reviewer": "ChatGPT (not human)",
+  "model_and_exact_prompt": "not captured in original draft; rubric in evaluation/EXPERIMENT.md; exact reproducibility unavailable",
+  "judge_api_cost_usd": null,
+  "separate_paid_judge_calls_in_runner": 0,
+  "attempts_sha256": "a809af4c91736ab897adad7535d27ac62ba565b3f3247eb890b6bedef21ace5f",
+  "original_review_sha256": "0308aebc858b509bca456da93f8a366d95747f19ab2c7323b83f8c50192c5660",
+  "human_audit": "not performed"
+}

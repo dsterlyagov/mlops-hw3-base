@@ -1,0 +1,488 @@
+--- a/.env.example
++++ b/.env.example
+@@ -16,3 +16,6 @@
+ # EMPATH_INSECURE_LOCAL=1
+ # Optional HTTP budgets (JSON):
+ # EMPATH_LIMITS='{"timeout_seconds":60,"max_concurrency":8,"max_steps":32}'
++
++# Optional read-only stateless JSON retries; default 1 (disabled).
++# EMPATH_LIMITS='{"max_readonly_attempts":2}'
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,11 +1,12 @@
+ [project]
+ name = "empath"
+-version = "0.10.0"
++version = "0.10.1"
+ description = "Minimal Empath agent application scaffold"
+ requires-python = ">=3.13,<3.14"
+ dependencies = [
+     "deepagents>=0.7.49,<0.8",
+     "fastapi>=0.115,<1",
++    "anyio>=4,<5",
+     "uvicorn>=0.34,<1",
+     "langchain>=1,<2",
+     "langgraph-checkpoint-postgres>=3,<4",
+--- a/src/empath/api.py
++++ b/src/empath/api.py
+@@ -8,6 +8,7 @@
+ from pathlib import Path
+ from uuid import uuid4
+ 
++from anyio import CancelScope
+ from fastapi import FastAPI, HTTPException, Request
+ from fastapi.exceptions import RequestValidationError
+ from fastapi.responses import JSONResponse, StreamingResponse
+@@ -16,9 +17,10 @@
+ from empath.agent.factory import build_input, create_agent
+ from empath.config import load_config
+ from empath.memory import conversation_guard, graph_options, open_checkpointer
++from empath.journal import open_journal
+ from empath.schemas import ChatRequest, ChatResponse
+ from empath.security import Auth, thread_key
+-from empath.reliability import Budget, BudgetExceeded, Limits, capacity
++from empath.reliability import Budget, BudgetExceeded, Limits, capacity, invoke_readonly
+ 
+ 
+ def _text(message) -> str:
+@@ -113,11 +115,12 @@
+         load_dotenv(ROOT / ".env", override=False)
+         app.state.auth = Auth.from_env()
+         app.state.limits = Limits.from_env()
++        app.state.journal = await open_journal()
+         async with open_checkpointer() as saver:
+             app.state.checkpointer = saver
+             yield
+ 
+-    app = FastAPI(title="Empath", version="0.10.0", lifespan=lifespan)
++    app = FastAPI(title="Empath", version="0.10.1", lifespan=lifespan)
+     app.state.checkpointer = None
+     active = set()
+     running = set()
+@@ -131,8 +134,8 @@
+     async def health():
+         return {"status": "ok"}
+ 
+-    def prepare(prompt: str, identity):
+-        config = load_config(path)
++    def prepare(prompt: str, identity, config=None):
++        config = config if config is not None else load_config(path)
+         saver = app.state.checkpointer
+         options = {}
+         if saver is not None:
+@@ -170,48 +173,113 @@
+         except Exception as exc:
+             yield _event("request.failed", request_id, code=error_code(exc, budget))
+ 
++    @app.get("/requests/{request_id}")
++    async def request_status(request_id: str, request: Request):
++        identity = app.state.auth.authenticate(request.headers.get("Authorization"))
++        return await app.state.journal.get(identity, request_id)
++
++    def replay(row):
++        if row["status"] != "completed":
++            raise HTTPException(409, "Previous request did not complete",
++                                headers={"X-Request-ID": row["request_id"]})
++        return ChatResponse.model_validate(row["result"])
++
++    async def claim(body, request, identity):
++        return await app.state.journal.claim(
++            identity, request.headers.get("Idempotency-Key"), body)
++
+     @app.post("/chat", response_model=ChatResponse)
+     async def chat(body: ChatRequest, request: Request):
+         identity = app.state.auth.authenticate(request.headers.get("Authorization"))
+-        request_id = str(uuid4())
+         conversation_id = conversation(body)
+         thread = thread_key(identity, conversation_id)
+         budget = Budget(app.state.limits)
++        row, fresh = await claim(body, request, identity)
++        if not fresh:
++            return replay(row)
++        request_id = row["request_id"]
++        journal = app.state.journal
+         try:
+             async with capacity(running, budget.limits.max_concurrency, request_id):
+                 async with conversation_guard(active, thread):
+-                    agent, payload = await budget.wait(
+-                        lambda: run_in_threadpool(prepare, body.prompt, identity))
+-                    result = await budget.wait(
+-                        lambda: agent.ainvoke(payload, **budget.options(thread)))
++                    # Only today's explicitly read-only profiles may retry the whole graph.
++                    attempts = 1
++                    cfg = None
++                    if thread is None and budget.limits.max_readonly_attempts > 1:
++                        cfg = await budget.wait(lambda: run_in_threadpool(load_config, path))
++                        if all(set(a.tools) <= {"calculate_sum", "search_knowledge"}
++                               for a in [cfg.agent, *cfg.agent.subagents]):
++                            attempts = budget.limits.max_readonly_attempts
++                    result = await invoke_readonly(
++                        budget, lambda: run_in_threadpool(prepare, body.prompt, identity, cfg),
++                        thread, attempts=attempts)
+                     text = _final(result)
+                     budget.check_output(len(text))
+-                    return ChatResponse(request_id=request_id, conversation_id=conversation_id,
+-                                        text=text)
+-        except HTTPException:
++                    response = ChatResponse(request_id=request_id,
++                                            conversation_id=conversation_id, text=text)
++                    await journal.finish(row, "completed", response.model_dump(mode="json"))
++                    return response
++        except asyncio.CancelledError:
++            with CancelScope(shield=True):
++                await journal.finish(row, "cancelled", error="cancelled")
++            raise
++        except HTTPException as exc:
++            await journal.finish(row, "failed", error=str(exc.status_code))
++            exc.headers = {**(exc.headers or {}), "X-Request-ID": request_id}
+             raise
+         except Exception as exc:
+             code = error_code(exc, budget)
++            await journal.finish(row, "failed", error=code)
+             status = {"limit_reached": 504, "provider_rate_limit": 429,
+                       "provider_unavailable": 503}.get(code, 502)
+             raise HTTPException(status, code, headers={"X-Request-ID": request_id}) from None
+ 
++    async def recorded_stream(body, row, cid, identity, budget):
++        request_id = row["request_id"]
++        journal = app.state.journal
++        terminal = False
++        try:
++            async with aclosing(guarded_stream(body, request_id, cid, identity, budget)) as events:
++                async for event in events:
++                    name, data = event.splitlines()[:2]
++                    value = json.loads(data[6:])
++                    if name == "event: message.completed":
++                        response = ChatResponse(request_id=request_id, conversation_id=cid,
++                                                text=value["text"])
++                        await journal.finish(row, "completed", response.model_dump(mode="json"))
++                        terminal = True
++                    elif name == "event: request.failed":
++                        await journal.finish(row, "failed", error=value["code"])
++                        terminal = True
++                    yield event
++        finally:
++            if not terminal:
++                with CancelScope(shield=True):
++                    await journal.finish(row, "cancelled", error="stream_closed")
++
++    async def replay_stream(response):
++        rid = response.request_id
++        yield _event("request.started", rid, conversation_id=str(response.conversation_id) if response.conversation_id else None)
++        yield _event("message.completed", rid, text=response.text)
++        yield _event("request.completed", rid)
++
+     @app.post("/chat/stream")
+     async def chat_stream(body: ChatRequest, request: Request):
+         identity = app.state.auth.authenticate(request.headers.get("Authorization"))
+-        request_id = str(uuid4())
+         conversation_id = conversation(body)
+         thread = thread_key(identity, conversation_id)
+         budget = Budget(app.state.limits)
+-        if thread in active:
+-            raise HTTPException(409, "Conversation is busy")
+-        if len(running) >= budget.limits.max_concurrency:
+-            raise HTTPException(429, "Server busy")
+-        return StreamingResponse(
+-            guarded_stream(body, request_id, conversation_id, identity, budget),
+-            media_type="text/event-stream",
+-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+-        )
++        row, fresh = await claim(body, request, identity)
++        if not fresh:
++            events = replay_stream(replay(row))
++        else:
++            if thread in active or len(running) >= budget.limits.max_concurrency:
++                busy = thread in active
++                await app.state.journal.finish(row, "failed", error="conversation_busy" if busy else "server_busy")
++                raise HTTPException(409 if busy else 429, "Conversation is busy" if busy else "Server busy")
++            events = recorded_stream(body, row, conversation_id, identity, budget)
++        return StreamingResponse(events, media_type="text/event-stream",
++            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+ 
+     return app
+ 
+--- a/src/empath/journal.py
++++ b/src/empath/journal.py
+@@ -0,0 +1,97 @@
++"""Request journal: atomic claim, terminal result, and scoped replay."""
++
++import hashlib
++import json
++import os
++from contextlib import asynccontextmanager
++from uuid import uuid4
++
++from fastapi import HTTPException
++
++from empath.security import thread_key
++
++
++class Journal:
++    def __init__(self, dsn=None):
++        self.dsn = dsn
++        self.rows = {}  # explicit stateless development mode only
++
++    @asynccontextmanager
++    async def connection(self):
++        from psycopg import AsyncConnection
++        from psycopg.rows import dict_row
++
++        async with await AsyncConnection.connect(self.dsn, row_factory=dict_row,
++                connect_timeout=5, options="-c statement_timeout=5000 -c lock_timeout=5000") as conn:
++            yield conn
++
++    async def setup(self):
++        if self.dsn:
++            async with self.connection() as conn:
++                await conn.execute('''CREATE TABLE IF NOT EXISTS empath_requests (
++                    scope text NOT NULL, idem_key text NOT NULL,
++                    request_id text UNIQUE NOT NULL, payload_hash text NOT NULL,
++                    status text NOT NULL, result jsonb, error text,
++                    created_at timestamptz NOT NULL DEFAULT now(),
++                    updated_at timestamptz NOT NULL DEFAULT now(),
++                    PRIMARY KEY (scope, idem_key))''')
++
++    async def claim(self, identity, key, body):
++        if key is not None and (not 1 <= len(key) <= 128 or not key.isascii()
++                                or any(c.isspace() for c in key)):
++            raise HTTPException(422, 'Invalid Idempotency-Key')
++        scope = str(thread_key(identity, 'request-journal'))
++        # Separate generated keys from client-supplied keys.
++        key = 'client:' + key if key is not None else 'server:' + str(uuid4())
++        digest = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
++        row = dict(scope=scope, idem_key=key, request_id=str(uuid4()),
++                   payload_hash=digest, status='running', result=None, error=None)
++        if self.dsn:
++            async with self.connection() as conn:
++                cur = await conn.execute('''INSERT INTO empath_requests
++                    (scope, idem_key, request_id, payload_hash, status)
++                    VALUES (%s,%s,%s,%s,'running') ON CONFLICT (scope, idem_key)
++                    DO NOTHING RETURNING *''', (scope, key, row['request_id'], digest))
++                fresh = await cur.fetchone()
++                if fresh:
++                    return fresh, True
++                cur = await conn.execute('SELECT * FROM empath_requests WHERE scope=%s AND idem_key=%s', (scope,key))
++                old = await cur.fetchone()
++        else:
++            old = self.rows.setdefault((scope,key), row)
++            if old is row:
++                return row, True
++        if old['payload_hash'] != digest:
++            raise HTTPException(409, 'Idempotency key payload mismatch')
++        if old['status'] == 'running':
++            raise HTTPException(409, 'Request already running')
++        return old, False
++
++    async def finish(self, row, status, result=None, error=None):
++        if self.dsn:
++            from psycopg.types.json import Jsonb
++            async with self.connection() as conn:
++                await conn.execute('''UPDATE empath_requests SET status=%s,result=%s,
++                    error=%s,updated_at=now() WHERE request_id=%s AND status='running' ''',
++                    (status, Jsonb(result) if result is not None else None, error, row['request_id']))
++        else:
++            if row['status'] == 'running':
++                row.update(status=status, result=result, error=error)
++
++    async def get(self, identity, request_id):
++        scope = str(thread_key(identity, 'request-journal'))
++        if self.dsn:
++            async with self.connection() as conn:
++                cur = await conn.execute('SELECT * FROM empath_requests WHERE scope=%s AND request_id=%s', (scope,request_id))
++                row = await cur.fetchone()
++        else:
++            row = next((r for r in self.rows.values() if r['scope']==scope and r['request_id']==request_id),None)
++        if row is None:
++            raise HTTPException(404, 'Request not found')
++        return {k: row[k] for k in ('request_id','status','result','error')}
++
++
++async def open_journal():
++    journal = Journal(os.getenv('EMPATH_DATABASE_URL'))
++    await journal.setup()
++    return journal
+--- a/src/empath/reliability.py
++++ b/src/empath/reliability.py
+@@ -15,6 +15,7 @@
+ 
+     timeout_seconds: float = Field(default=60, gt=0, le=600)
+     max_concurrency: int = Field(default=8, ge=1, le=64)
++    max_readonly_attempts: int = Field(default=1, ge=1, le=3)
+     max_steps: int = Field(default=32, ge=2, le=256)
+     max_model_calls: int = Field(default=12, ge=1, le=100)
+     max_tool_calls: int = Field(default=16, ge=1, le=100)
+@@ -115,3 +116,19 @@
+         yield
+     finally:
+         active.remove(request_id)
++
++
++async def invoke_readonly(budget, prepare, thread, *, attempts=1):
++    """Retry only a stateless, explicitly read-only execution, before any output."""
++    for attempt in range(attempts):
++        try:
++            agent, payload = await budget.wait(prepare)
++            return await budget.wait(lambda: agent.ainvoke(payload, **budget.options(thread)))
++        except Exception as exc:
++            status = getattr(exc, "status_code", None)
++            transient = (status == 429 or (isinstance(status, int) and 500 <= status < 600)
++                         or type(exc).__name__ == "APITimeoutError")
++            if (not transient or budget.exceeded or attempt + 1 >= attempts
++                    or thread is not None):
++                raise
++            await budget.wait(lambda: asyncio.sleep(0.25 * 2 ** attempt))
+--- a/tests/test_journal.py
++++ b/tests/test_journal.py
+@@ -0,0 +1,151 @@
++import asyncio
++import os
++from types import SimpleNamespace
++from uuid import uuid4
++
++import pytest
++from fastapi import HTTPException
++from fastapi.testclient import TestClient
++
++from empath.api import create_app
++from empath.journal import Journal
++from empath.reliability import Budget, Limits, invoke_readonly
++from empath.schemas import ChatRequest
++from empath.security import Identity
++
++
++@pytest.fixture
++def recorded_client(monkeypatch, callback_stub):
++    calls = []
++    class Agent:
++        async def ainvoke(self, payload, **kwargs):
++            calls.append(payload)
++            if payload == 'fail':
++                raise RuntimeError('private')
++            return {'messages': [SimpleNamespace(type='ai', content=payload)]}
++        async def astream(self, payload, **kwargs):
++            result = await self.ainvoke(payload, **kwargs)
++            yield {'ns': (), 'type': 'values', 'data': result}
++    monkeypatch.setattr('empath.api.load_config', lambda _: object())
++    monkeypatch.setattr('empath.api.create_agent', lambda _: Agent())
++    monkeypatch.setattr('empath.api.build_input', lambda _, p: p)
++    monkeypatch.delenv('EMPATH_DATABASE_URL', raising=False)
++    with TestClient(create_app()) as client:
++        yield client, calls
++
++
++def test_replay_and_payload_conflict(recorded_client):
++    client, calls = recorded_client
++    headers = {'Idempotency-Key': 'abc'}
++    first = client.post('/chat', json={'prompt': 'hi'}, headers=headers)
++    second = client.post('/chat', json={'prompt': 'hi'}, headers=headers)
++    assert first.status_code == second.status_code == 200
++    assert first.json() == second.json() and calls == ['hi']
++    assert client.post('/chat', json={'prompt': 'other'}, headers=headers).status_code == 409
++    record = client.get('/requests/' + first.json()['request_id']).json()
++    assert record['status'] == 'completed' and record['result'] == first.json()
++
++
++def test_stream_replay_cross_transport(recorded_client):
++    client, calls = recorded_client
++    headers = {'Idempotency-Key': 'sse'}
++    first = client.post('/chat/stream', json={'prompt': 'hi'}, headers=headers)
++    replay = client.post('/chat/stream', json={'prompt': 'hi'}, headers=headers)
++    assert first.status_code == replay.status_code == 200
++    assert 'message.completed' in replay.text and 'message.delta' not in replay.text
++    assert client.post('/chat', json={'prompt': 'hi'}, headers=headers).json()['text'] == 'hi'
++    assert calls == ['hi']
++
++
++def test_failed_not_reexecuted(recorded_client):
++    client, calls = recorded_client
++    headers = {'Idempotency-Key': 'failure'}
++    first = client.post('/chat', json={'prompt': 'fail'}, headers=headers)
++    assert first.status_code == 502 and 'private' not in first.text
++    record = client.get('/requests/' + first.headers['X-Request-ID']).json()
++    assert record['status'] == 'failed' and record['result'] is None
++    assert client.post('/chat', json={'prompt': 'fail'}, headers=headers).status_code == 409
++    assert calls == ['fail']
++
++
++def test_scope_and_running_conflict():
++    async def run():
++        journal = Journal()
++        a = Identity(user_id='a', tenant_id='x', role='user')
++        b = Identity(user_id='b', tenant_id='x', role='user')
++        body = ChatRequest(prompt='hi')
++        row, fresh = await journal.claim(a, 'key', body)
++        assert fresh
++        with pytest.raises(HTTPException) as exc:
++            await journal.claim(a, 'key', body)
++        assert exc.value.status_code == 409
++        with pytest.raises(HTTPException) as exc:
++            await journal.get(b, row['request_id'])
++        assert exc.value.status_code == 404
++        assert (await journal.claim(b, 'key', body))[1]
++        await journal.finish(row, 'cancelled', error='cancelled')
++        assert (await journal.claim(a, 'key', body))[0]['status'] == 'cancelled'
++    asyncio.run(run())
++
++
++def test_invalid_key(recorded_client):
++    client, calls = recorded_client
++    assert client.post('/chat', json={'prompt':'hi'}, headers={'Idempotency-Key':'a b'}).status_code == 422
++    assert not calls
++
++
++def test_readonly_retry(callback_stub):
++    class Transient(Exception):
++        status_code = 503
++    async def run():
++        calls = []
++        class Agent:
++            async def ainvoke(self, *args, **kwargs):
++                calls.append(1)
++                if len(calls) == 1:
++                    raise Transient()
++                return 'ok'
++        async def prepare():
++            return Agent(), {}
++        assert await invoke_readonly(Budget(Limits()), prepare, None, attempts=2) == 'ok'
++        assert len(calls) == 2
++        calls.clear()
++        with pytest.raises(Transient):
++            await invoke_readonly(Budget(Limits()), prepare, 'stateful', attempts=2)
++        assert len(calls) == 1
++    asyncio.run(run())
++
++
++def test_postgres_reopen():
++    dsn = os.getenv('EMPATH_TEST_DATABASE_URL')
++    if not dsn:
++        pytest.skip('EMPATH_TEST_DATABASE_URL not configured')
++    pytest.importorskip('psycopg')
++    async def run():
++        first = Journal(dsn)
++        await first.setup()
++        identity = Identity(user_id=str(uuid4()), tenant_id='test', role='user')
++        body = ChatRequest(prompt='hello')
++        key = str(uuid4())
++        row, fresh = await first.claim(identity, key, body)
++        assert fresh
++        await first.finish(row, 'completed', {'text':'hello'})
++        second = Journal(dsn)
++        same, fresh = await second.claim(identity, key, body)
++        assert not fresh and same['request_id'] == row['request_id']
++        assert same['result'] == {'text':'hello'}
++        async with second.connection() as conn:
++            await conn.execute('DELETE FROM empath_requests WHERE request_id=%s', (row['request_id'],))
++    asyncio.run(run())
++
++
++def test_stream_failure_never_replays_partial(recorded_client):
++    client, calls = recorded_client
++    headers = {'Idempotency-Key':'stream-failure'}
++    response = client.post('/chat/stream', json={'prompt':'fail'}, headers=headers)
++    assert 'request.failed' in response.text and 'message.completed' not in response.text
++    import json
++    rid = json.loads(response.text.splitlines()[1][6:])['request_id']
++    assert client.get('/requests/' + rid).json()['status'] == 'failed'
++    assert client.post('/chat/stream', json={'prompt':'fail'}, headers=headers).status_code == 409
++    assert calls == ['fail']

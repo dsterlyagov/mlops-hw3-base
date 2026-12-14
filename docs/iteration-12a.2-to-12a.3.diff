@@ -1,0 +1,1007 @@
+--- a/.env.example
++++ b/.env.example
+@@ -46,3 +46,8 @@
+ # COMPOSE_FILE=compose.yml:compose.embeddings.yml
+ # EMPATH_CONFIG=configs/nimbusdesk-kimi-local.yml
+ # No OpenAI API key required for this profile. Model and revision are pinned in YAML.
++
++# Opt-in estimate, USD per million tokens, Kimi K3 public rates checked 2026-12-13.
++# https://platform.kimi.ai/ ; cache write rate assumes default short-lived cache.
++# Missing normalized cache details cause cost_status=cache_usage_unavailable.
++# EMPATH_LLM_PRICING='{"kimi-k3":{"input":3,"cache_read":0.3,"cache_creation":3,"output":15,"require_cache_details":true}}'
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,3 +1,10 @@
++# 0.13.3 — Iteration 12a.3: Observability Hardening
++
++- Based on the user's actual 12a.2 archive, preserves locked dependency versions and numeric tool assertion, removes duplicate assert and excludes secrets.
++- Attempt-scoped callback parenting, safe tool identity/outcome, trusted prompt fingerprint, configurable cost with cache details, fragmented SSE TTFT handling, Jaeger v3 metadata exporter.
++- Five new tests. Local: 146 passed, 9 skipped. Full Docker run and live provider billing reconciliation pending.
++- No database migrations or new dependencies. Evaluation, cross-user E2E and load tests remain.
++
+ # 0.12.0 — Iteration 11: NimbusDesk
+ 
+ - Separate authenticated HTTP teaching service with original service state, durable SQLite tickets and proposals.
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,33 @@
++# Empath 2.0 — Iteration 12a.3 (0.13.3): Observability Hardening
++
++## Upgrade from your tested 12a.2
++
++Extract alongside the old directory. Keep the existing named volumes; back up important data first. Do not copy `.env` into any shared archive. This archive contains the existing dependency lock with only the project version changed. No need to regenerate the lock. Rotate exposed credentials before using them again; changing the database password requires a coordinated DB role update, not merely editing `.env`.
++
++```bash
++# Run inside the extracted empath-iteration-12a.3 directory.
++cp ../empath-iteration-12a.2/.env .env  # adjust sibling name if needed
++chmod 600 .env
++make test
++make up
++make health
++```
++
++Ensure the active `.env` retains the Kimi/local BGE-M3 profile and Compose overlay. Optionally add the `EMPATH_LLM_PRICING` assignment from `.env.example` after reviewing the tariff assumptions. Use `make up` to recreate with changed environment. Do not print secret values. For new installation see the historical quick start below.
++
++### Trace export
++
++```bash
++docker compose exec -T empath python -m empath.jaeger --url http://jaeger:16686 --operation 'POST /chat' --hours 1 > /tmp/empath-chat-133.json
++docker compose exec -T empath python -m empath.jaeger --url http://jaeger:16686 --operation 'POST /chat/stream' --hours 1 > /tmp/empath-stream-133.json
++```
++
++Use a new chat and stream before exporting; Jaeger may contain old traces. See `docs/TESTING.md` for acceptance and limitations. Local authoring suite: 146 passed, 9 skipped; full Docker suite expected to contain 155 tests, not yet run on this release. User's prior 0.13.2 had 150 passed.
++
++---
++
++## Historical 12a.2 instructions (reference only)
++
+ # Empath 2.0 — Iteration 12a.2 (0.13.2): Kimi + local BGE-M3
+ 
+ ## Current quick start (macOS/Linux, Docker Desktop / Compose v2)
+--- a/compose.embeddings.yml
++++ b/compose.embeddings.yml
+@@ -1,7 +1,7 @@
+ # Opt-in overlay: COMPOSE_FILE=compose.yml:compose.embeddings.yml
+ services:
+   embeddings:
+-    image: empath-embeddings:0.13.2
++    image: empath-embeddings:0.13.3
+     build:
+       context: ./embedding_service
+     init: true
+--- a/compose.yml
++++ b/compose.yml
+@@ -1,6 +1,6 @@
+ name: empath
+ x-app: &app
+-  image: empath:0.13.2
++  image: empath:0.13.3
+   build:
+     context: .
+     target: production
+@@ -91,7 +91,7 @@
+       retries: 30
+   tests:
+     profiles: [test]
+-    image: empath-test:0.13.2
++    image: empath-test:0.13.3
+     build: {context: ., target: test}
+     environment:
+       EMPATH_TEST_DATABASE_URL: postgresql://test:test_only@test-db:5432/test
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -1,84 +1,45 @@
+-# Actual architecture 0.13.2 — Iteration 12a.2
++# Empath 0.13.3 — Observability Hardening (12a.3)
+ 
+-This version adds a local dense embedding provider and opt-in Compose overlay to the application from 12a.1. For the existing component, API, security, journal, checkpoint, tool and domain contracts, see ARCHITECTURE_ITERATION_11.md, ARCHITECTURE_ITERATION_12a.md and ARCHITECTURE_ITERATION_12a.1.md. This describes the implemented code/configuration, not an observed full deployment.
++## Base and boundaries
+ 
+-## As-is: 0.13.1 (observed deployment blocker)
++This iteration starts from the user's uploaded `12a2.zip`, including the resolved `uv.lock` and the corrected native tool test. The user observed 150 passed in Docker on 0.13.2. The archive is sanitized: `.env` is intentionally excluded. No database or application data migration. Preserve named volumes and original Compose project name. Previous architecture is retained in `ARCHITECTURE_ITERATION_12a.2.md` and earlier documents.
++
++## As-is: observed 0.13.2
+ 
+ ```mermaid
+ flowchart TD
+-  C[Client] --> E[Empath API / Deep Agents]
+-  E --> K[ChatMoonshot / Kimi K3 cloud]
+-  E --> O[OpenAIEmbeddings / cloud]
+-  S[Seed] --> O
+-  O -->|HTTP 429 no credits| X[Seed fails; Empath stays Created]
+-  E --> D[(PostgreSQL / pgvector)]
+-  E --> N[NimbusDesk HTTP]
+-  E --> J[Jaeger OTLP]
++  HTTP[HTTP request] --> C[chat.request]
++  C --> A[agent.attempt]
++  C --> L[llm.call: token counts]
++  C --> T[tool.call: no tool name]
++  A --> R[rag.search / memory / embeddings]
++  L --> J[Jaeger]
++  T --> J
+ ```
+ 
+-User observed successful dependency resolution, Docker build, healthy PostgreSQL/NimbusDesk and started Jaeger. After fixing duplicate EMPATH_CONFIG, the traceback reached `rag.seed` -> `OpenAIEmbeddings.embed_documents` and OpenAI returned 429 no credits. The Kimi generation path was previously verified through isolated real API, ChatMoonshot and Deep Agents tests, not the full packaged app.
++The user's traces demonstrate token counts and latency. They do not prove all parent links: the supplied filtered JSON omitted some FastAPI spans. The old callback captures the parent before `agent.attempt`. Pricing was deliberately unconfigured. A complex proposal request took 41.858 seconds; the other observed requests were not a benchmark.
+ 
+-## To-be: implemented 0.13.2 local profile
++## To-be: implemented in 0.13.3
+ 
+ ```mermaid
+ flowchart TD
+-  C[Client localhost:8000] --> E[Empath API / Deep Agents]
+-  E --> M[Model Factory / ChatMoonshot]
+-  M --> K[Kimi K3 cloud]
+-  E --> R[RAG / Long-term memory]
+-  S[Seed] --> F[Embedding factory]
+-  R --> F
+-  F -->|local provider, raw UTF-8 strings| B[Private embeddings:8080/v1]
+-  B --> CPU[BGE-M3 / PyTorch CPU / SentenceTransformer]
+-  CPU --> W[(embedding_cache volume)]
+-  R --> D[(PostgreSQL / pgvector)]
+-  S --> D
+-  E --> N[NimbusDesk HTTP / SQLite]
+-  E --> J[Jaeger OTLP]
++  HTTP[HTTP request] --> C[chat.request: response TTFT]
++  C --> P[agent.prepare: trusted prompt hash]
++  C --> A[agent.attempt]
++  A --> L[llm.call: usage + estimated cost]
++  A --> T[tool.call: name + outcome]
++  A --> R[rag.search / embeddings]
++  C --> F[journal.finish]
++  L --> J[Jaeger OTLP]
++  T --> J
++  J --> Q[Jaeger v3 read-only exporter]
+ ```
+ 
+-Model Factory and agent graph are unchanged. Existing API/Journaling/Skills/Tools/Subagents contracts and cloud profiles are preserved. `embedding_provider` is independent of model generation. The original OpenAI provider remains the default in old YAML. For the new profile (`configs/nimbusdesk-kimi-local.yml`) the local client sends strings directly instead of using OpenAI-specific tokenization. No Kimi or OpenAI key is passed to the encoder. No hidden fallback to cloud embedding calls. The main dependency list is unchanged (version bump only). A separate Python 3.13.5 service image contains the heavyweight ML dependencies and is built only when the Compose overlay is enabled.
++- Capture the attempt's current OTel span when configuring callbacks, rather than at request budget creation. Direct callback parents are used if registered; otherwise the attempt is the fallback. This is not a full native LangGraph span tree: internal RAG spans need not be children of the callback tool span. Streaming has an explicit attempt span too.
++- Tool names are derived from callback metadata, preferring `name` and then serialized name; invalid/missing names become `unknown`. Error class only, no exception message. A ToolMessage status of `error` is marked as failed. Arbitrary business error payloads returned as successful tool output are not interpreted as errors.
++- Trusted prompt fingerprint is SHA-256 over configured prompt and selected skill files, not user input or retrieved memory. It does not identify all dynamically generated or third-party instructions. `prompt.version` on callback spans. `agent.attempt` is a numeric index. Model parameters appear if available in invocation metadata.
++- Cost is opt-in via `EMPATH_LLM_PRICING`. Use normalized LangChain usage details: input includes cache read and cache creation; price each disjoint category. Unknown cache counters cause cost to remain unknown by default. Per-call estimated USD plus partial request summary. No direct billing reconciliation or verification of actual Kimi adapter cache normalization yet. Only short-lived cache rate assumed; other TTLs require separate verification.
++- Request TTFT: time from ASGI entry until first non-blank user text SSE event is successfully handed to ASGI send, including journal/authentication/preparation. It is not provider TTFT or client network TTFT. `/chat` measures complete JSON availability; streaming can use the completed message if no delta was emitted. No TTFT for service events alone. Split SSE frames supported. LLM callback TTFT is provider-adapter timing, distinct from request TTFT.
++- `empath.jaeger` fetches by service and operation via v3, deduplicates spans and flags missing parents. Output is a metadata projection, not a backup or a statistical benchmark. Jaeger remains volatile; save output when collecting experiments.
+ 
+-## Local service contract and model identity
+-
+-- `GET /v1/health`: ready only after lifespan loads the encoder and completes a warmup. Returns `status=ok`, `model`, `revision`, `dimensions`, `encoding_profile`.
+-- `POST /v1/embeddings`: JSON `{model,revision,input:[str,...]}`; 1–8 nonblank strings, max 4000 chars each. Returns `object:list`, model metadata, ordered indexed embedding rows. This private subset is similar to OpenAI's JSON shape but is not a full OpenAI-compatible API (revision is required; no usage or arbitrary model switching). No user IDs, secrets, or auth tokens included.
+-- Model: BAAI/bge-m3, pinned commit `9a0624b896d81da7492a910ffa53731274b6cf3d`, dense only (no sparse/ColBERT). See https://huggingface.co/BAAI/bge-m3 and https://huggingface.co/BAAI/bge-m3/tree/9a0624b896d81da7492a910ffa53731274b6cf3d. The latter lists `model.safetensors` (2.27 GB), standard pooling/config/tokenizer files. Download allowlist excludes pickle weights, sparse/ColBERT files and remote code. `trust_remote_code=False`, `local_files_only=True` for loading the downloaded snapshot, `use_safetensors=True`. `HF_HOME` persisted. Startup can access the Hub for weights/cache metadata; no user input is sent to the Hub by the code.
+-- `encoding_profile=dense-l2-max2048-v1`: L2 normalized dense vectors (1024 floats); max_seq_length=2048 tokens (the base model supports longer sequences). Rare token-dense long input may be truncated; do not silently change this setting without changing the encoding profile and rebuilding vectors. No special query prefixes. One encoder instance, one Uvicorn worker, serialized encode, model batch size 4, client batch size 8, two CPU threads by default. Torch 2.7.1 CPU wheel install for amd64/arm64; verified wheel listings, not runtime. Direct pins in requirements.txt; transitive dependencies not frozen.
+-- Client: httpx synchronous (existing RAG/memory already execute synchronous operations), 5-second connect and 30-second per-request timeout, no redirects/proxy env/retries; validate metadata and embedding count/order/dimensions/finite nonzero numbers. Calls are traced with `embedding.local` and batch size only. Existing outer RAG/memory spans remain. No raw text or vector values are exported by added traces; safe service error responses omit raw validation input. A lock serializes inference but queue/admission and hard resource limits are not yet production-grade. No guarantee that the current 60-second app deadline suffices under concurrent CPU load. Measure during 12b.
+-
+-## Deployment startup and failure modes
+-
+-```mermaid
+-sequenceDiagram
+- participant C as Compose
+- participant B as Embeddings
+- participant P as PostgreSQL
+- participant N as NimbusDesk
+- participant S as Seed
+- participant E as Empath
+- C->>B: build/start; download pinned dense weights into cache
+- B->>B: load and warmup on CPU
+- B-->>C: GET /v1/health succeeds
+- C->>P: start and pg_isready
+- C->>N: initialize SQLite and health
+- C->>S: after P and B healthy
+- S->>B: embed chunks if fingerprint differs
+- S->>P: atomically publish compatible index
+- S-->>C: exit 0
+- C->>E: after seed and dependencies ready
+- E->>P: checkpoint and journal setup
+- E->>B: local metadata readiness for RAG and memory
+-```
+-
+-Jaeger starts independently. Compose project remains `empath`. Existing data volumes `empath_empath_db` and `empath_nimbus_data` remain; new `empath_embedding_cache` caches weights and tokenizer. The local overlay adds dependencies to existing service maps, no host port for the encoder; old `compose.yml` still works without it. Only Empath API, Jaeger UI/OTLP and PostgreSQL host development port are loopback exposed, NimbusDesk/encoder private within shared Compose network. No production TLS or network ACLs between project containers; Docker access implies access to all these services. Local processing avoids sending text to the embedding vendor, but prompts may contain retrieved content sent to Kimi. No production privacy guarantee.
+-
+-`make up` builds the common image and embedding image if present; 900-second Compose wait window is a config limit, not a guaranteed startup time. First model build/download may require substantial disk, network and VM RAM. Non-root UID/GID 10002 for encoder with cache ownership, no new privileges and dropped Linux caps. Dependency/architecture support and container memory must be checked on the actual Mac. `make embedding-check` invokes a real encoder via its loopback endpoint using synthetic examples; `make health` validates health metadata without paid inference. Seed failures report stage and exception class but not exception text. If seed fails, no dependent Empath startup. No destructive volume reset needed.
+-
+-## State consistency, migration and rollback
+-
+-Both `knowledge_chunks.embedding` and `memory_facts.embedding` are PostgreSQL `vector` without typmod dimension. Existing tables support 1536 and 1024 dimensional data. No schema migration or SQL ALTER performed. Legacy fingerprints remain byte-for-byte identical for prior configs. Local fingerprint incorporates provider, encoding profile, model, base URL, dimensions and model revision. RAG revision hashes corpus, fingerprint and scope/chunking. `seed` transaction replaces all chunks only after all vectors are obtained and validated; `search` uses repeatable-read metadata compatibility check before calculating distances. Failed reindex rolls back; previous complete snapshot remains. A successful reindex replaces (not archives) the old snapshot. Memory stores vectors/fingerprint per fact, filters old fingerprints (CASE guards distance), requires explicit owner-authorized `/memory/rebuild` to recreate old live fact vectors. Text/version/ID retained; tombstones untouched. Do not delete database volumes. On rollback use original configuration with its own API key and seed/rebuild. Old checkpoints and journal entries are not re-embedded or erased.
+-
+-## Testing and unresolved release gates
+-
+-141 local passed, 9 skipped. See TESTING.md. Mocked encoder HTTP integration is not BGE-M3 inference. No Docker CLI or live DB/SDK in authoring environment. Direct model weights not downloaded; CPU speed, memory, image builds, transitive lock, actual end-to-end Kimi, PostgreSQL mixed-fingerprint migration and usage deduplication not confirmed. Real retrieval metrics and concurrency/load evaluation remain planned for 12b; reproducible image digests and fully locked embedding dependencies, release gate and final report remain 12c. Preserve previous user-provided evidence without conflating it with validation of this archive.
++No new dependency, service, API endpoint, database schema, embedding model, agent implementation or prompt behavior. A small callback change makes repeated-tool budget keys use the actual callback name (rather than `None` when serialized metadata is absent).
+--- /dev/null
++++ b/docs/ARCHITECTURE_ITERATION_12a.2.md
+@@ -0,0 +1,84 @@
++# Actual architecture 0.13.2 — Iteration 12a.2
++
++This version adds a local dense embedding provider and opt-in Compose overlay to the application from 12a.1. For the existing component, API, security, journal, checkpoint, tool and domain contracts, see ARCHITECTURE_ITERATION_11.md, ARCHITECTURE_ITERATION_12a.md and ARCHITECTURE_ITERATION_12a.1.md. This describes the implemented code/configuration, not an observed full deployment.
++
++## As-is: 0.13.1 (observed deployment blocker)
++
++```mermaid
++flowchart TD
++  C[Client] --> E[Empath API / Deep Agents]
++  E --> K[ChatMoonshot / Kimi K3 cloud]
++  E --> O[OpenAIEmbeddings / cloud]
++  S[Seed] --> O
++  O -->|HTTP 429 no credits| X[Seed fails; Empath stays Created]
++  E --> D[(PostgreSQL / pgvector)]
++  E --> N[NimbusDesk HTTP]
++  E --> J[Jaeger OTLP]
++```
++
++User observed successful dependency resolution, Docker build, healthy PostgreSQL/NimbusDesk and started Jaeger. After fixing duplicate EMPATH_CONFIG, the traceback reached `rag.seed` -> `OpenAIEmbeddings.embed_documents` and OpenAI returned 429 no credits. The Kimi generation path was previously verified through isolated real API, ChatMoonshot and Deep Agents tests, not the full packaged app.
++
++## To-be: implemented 0.13.2 local profile
++
++```mermaid
++flowchart TD
++  C[Client localhost:8000] --> E[Empath API / Deep Agents]
++  E --> M[Model Factory / ChatMoonshot]
++  M --> K[Kimi K3 cloud]
++  E --> R[RAG / Long-term memory]
++  S[Seed] --> F[Embedding factory]
++  R --> F
++  F -->|local provider, raw UTF-8 strings| B[Private embeddings:8080/v1]
++  B --> CPU[BGE-M3 / PyTorch CPU / SentenceTransformer]
++  CPU --> W[(embedding_cache volume)]
++  R --> D[(PostgreSQL / pgvector)]
++  S --> D
++  E --> N[NimbusDesk HTTP / SQLite]
++  E --> J[Jaeger OTLP]
++```
++
++Model Factory and agent graph are unchanged. Existing API/Journaling/Skills/Tools/Subagents contracts and cloud profiles are preserved. `embedding_provider` is independent of model generation. The original OpenAI provider remains the default in old YAML. For the new profile (`configs/nimbusdesk-kimi-local.yml`) the local client sends strings directly instead of using OpenAI-specific tokenization. No Kimi or OpenAI key is passed to the encoder. No hidden fallback to cloud embedding calls. The main dependency list is unchanged (version bump only). A separate Python 3.13.5 service image contains the heavyweight ML dependencies and is built only when the Compose overlay is enabled.
++
++## Local service contract and model identity
++
++- `GET /v1/health`: ready only after lifespan loads the encoder and completes a warmup. Returns `status=ok`, `model`, `revision`, `dimensions`, `encoding_profile`.
++- `POST /v1/embeddings`: JSON `{model,revision,input:[str,...]}`; 1–8 nonblank strings, max 4000 chars each. Returns `object:list`, model metadata, ordered indexed embedding rows. This private subset is similar to OpenAI's JSON shape but is not a full OpenAI-compatible API (revision is required; no usage or arbitrary model switching). No user IDs, secrets, or auth tokens included.
++- Model: BAAI/bge-m3, pinned commit `9a0624b896d81da7492a910ffa53731274b6cf3d`, dense only (no sparse/ColBERT). See https://huggingface.co/BAAI/bge-m3 and https://huggingface.co/BAAI/bge-m3/tree/9a0624b896d81da7492a910ffa53731274b6cf3d. The latter lists `model.safetensors` (2.27 GB), standard pooling/config/tokenizer files. Download allowlist excludes pickle weights, sparse/ColBERT files and remote code. `trust_remote_code=False`, `local_files_only=True` for loading the downloaded snapshot, `use_safetensors=True`. `HF_HOME` persisted. Startup can access the Hub for weights/cache metadata; no user input is sent to the Hub by the code.
++- `encoding_profile=dense-l2-max2048-v1`: L2 normalized dense vectors (1024 floats); max_seq_length=2048 tokens (the base model supports longer sequences). Rare token-dense long input may be truncated; do not silently change this setting without changing the encoding profile and rebuilding vectors. No special query prefixes. One encoder instance, one Uvicorn worker, serialized encode, model batch size 4, client batch size 8, two CPU threads by default. Torch 2.7.1 CPU wheel install for amd64/arm64; verified wheel listings, not runtime. Direct pins in requirements.txt; transitive dependencies not frozen.
++- Client: httpx synchronous (existing RAG/memory already execute synchronous operations), 5-second connect and 30-second per-request timeout, no redirects/proxy env/retries; validate metadata and embedding count/order/dimensions/finite nonzero numbers. Calls are traced with `embedding.local` and batch size only. Existing outer RAG/memory spans remain. No raw text or vector values are exported by added traces; safe service error responses omit raw validation input. A lock serializes inference but queue/admission and hard resource limits are not yet production-grade. No guarantee that the current 60-second app deadline suffices under concurrent CPU load. Measure during 12b.
++
++## Deployment startup and failure modes
++
++```mermaid
++sequenceDiagram
++ participant C as Compose
++ participant B as Embeddings
++ participant P as PostgreSQL
++ participant N as NimbusDesk
++ participant S as Seed
++ participant E as Empath
++ C->>B: build/start; download pinned dense weights into cache
++ B->>B: load and warmup on CPU
++ B-->>C: GET /v1/health succeeds
++ C->>P: start and pg_isready
++ C->>N: initialize SQLite and health
++ C->>S: after P and B healthy
++ S->>B: embed chunks if fingerprint differs
++ S->>P: atomically publish compatible index
++ S-->>C: exit 0
++ C->>E: after seed and dependencies ready
++ E->>P: checkpoint and journal setup
++ E->>B: local metadata readiness for RAG and memory
++```
++
++Jaeger starts independently. Compose project remains `empath`. Existing data volumes `empath_empath_db` and `empath_nimbus_data` remain; new `empath_embedding_cache` caches weights and tokenizer. The local overlay adds dependencies to existing service maps, no host port for the encoder; old `compose.yml` still works without it. Only Empath API, Jaeger UI/OTLP and PostgreSQL host development port are loopback exposed, NimbusDesk/encoder private within shared Compose network. No production TLS or network ACLs between project containers; Docker access implies access to all these services. Local processing avoids sending text to the embedding vendor, but prompts may contain retrieved content sent to Kimi. No production privacy guarantee.
++
++`make up` builds the common image and embedding image if present; 900-second Compose wait window is a config limit, not a guaranteed startup time. First model build/download may require substantial disk, network and VM RAM. Non-root UID/GID 10002 for encoder with cache ownership, no new privileges and dropped Linux caps. Dependency/architecture support and container memory must be checked on the actual Mac. `make embedding-check` invokes a real encoder via its loopback endpoint using synthetic examples; `make health` validates health metadata without paid inference. Seed failures report stage and exception class but not exception text. If seed fails, no dependent Empath startup. No destructive volume reset needed.
++
++## State consistency, migration and rollback
++
++Both `knowledge_chunks.embedding` and `memory_facts.embedding` are PostgreSQL `vector` without typmod dimension. Existing tables support 1536 and 1024 dimensional data. No schema migration or SQL ALTER performed. Legacy fingerprints remain byte-for-byte identical for prior configs. Local fingerprint incorporates provider, encoding profile, model, base URL, dimensions and model revision. RAG revision hashes corpus, fingerprint and scope/chunking. `seed` transaction replaces all chunks only after all vectors are obtained and validated; `search` uses repeatable-read metadata compatibility check before calculating distances. Failed reindex rolls back; previous complete snapshot remains. A successful reindex replaces (not archives) the old snapshot. Memory stores vectors/fingerprint per fact, filters old fingerprints (CASE guards distance), requires explicit owner-authorized `/memory/rebuild` to recreate old live fact vectors. Text/version/ID retained; tombstones untouched. Do not delete database volumes. On rollback use original configuration with its own API key and seed/rebuild. Old checkpoints and journal entries are not re-embedded or erased.
++
++## Testing and unresolved release gates
++
++141 local passed, 9 skipped. See TESTING.md. Mocked encoder HTTP integration is not BGE-M3 inference. No Docker CLI or live DB/SDK in authoring environment. Direct model weights not downloaded; CPU speed, memory, image builds, transitive lock, actual end-to-end Kimi, PostgreSQL mixed-fingerprint migration and usage deduplication not confirmed. Real retrieval metrics and concurrency/load evaluation remain planned for 12b; reproducible image digests and fully locked embedding dependencies, release gate and final report remain 12c. Preserve previous user-provided evidence without conflating it with validation of this archive.
+--- a/docs/CHANGES.md
++++ b/docs/CHANGES.md
+@@ -1,28 +1,20 @@
+-# Changes 12a.1 → 12a.2 (0.13.2)
++# Changes 12a.2 → 12a.3
+ 
+-## Trigger and decisions
+-
+-The previous Mac deployment reached `rag.seed` and failed due to OpenAI 429 no credits. Use BGE-M3 locally for both retrieval and explicit long-term memory; keep Kimi K3 as the generation model. Choose a separate service rather than importing torch into the API process: independent build and weights cache, no GPU requirement, no changes to agent runtime. Choose opt-in `compose.embeddings.yml` rather than forcing every OpenAI deployment to download weights. Use direct HTTP for local raw strings rather than OpenAI tokenization. The new endpoint is intentionally a small private contract, not a generic OpenAI server. Keep original configs and fingerprints intact. All choices preserve existing application logic where possible.
++Base: user-supplied `12a2.zip`, sanitized. Preserve all resolved third-party versions. The actual diff is `iteration-12a.2-to-12a.3.diff`; it excludes `.env` and generated caches.
+ 
+ | File | Change and rationale |
+ |---|---|
+-| `src/empath/config.py` | Adds `embedding_provider` (`openai` default / `local`), nullable `api_key_env`, `model_revision` and validation. Local requires no key, pinned 40-char revision and HTTP(S) `/v1` URL without userinfo/query/fragment. Existing cloud settings remain valid. Encoding profile constant identifies normalization/truncation semantics. |
+-| `src/empath/embeddings.py` (new) | HTTP client, bounded batches, timeouts, disabled retries/proxy redirects, raw strings; validates metadata, response count/order, dimension/finite/nonzero values; no fallback. Adds metadata-only `embedding.local` span and batch size. |
+-| `src/empath/rag.py` | Selects local client only for the local provider; existing OpenAI path unchanged. Fingerprint includes provider/revision/encoding profile for local, preserves legacy representation for OpenAI. Atomic seed and authorized retrieval unchanged. `longterm.py` imports the same factory/fingerprint and needs no source change. |
+-| `configs/nimbusdesk-kimi-local.yml` (new) | Generation = unchanged Kimi profile; RAG and memory = fixed BGE-M3, 1024, internal URL and pinned revision, `api_key_env: null`. Prevents accidental paid fallback and removes OpenAI env requirements. |
+-| `embedding_service/server.py` (new) | Private FastAPI contract, CPU encoder loaded and warmed up in lifespan, pinned dense safetensors download, no remote code, normalized embeddings, 2048 token limit, serialized encode. Safe errors do not echo user input. |
+-| `embedding_service/Dockerfile`, `requirements.txt`, `.dockerignore` (new) | Separate non-root Python 3.13.5 CPU image; choose amd64 CPU index or arm64 CPU wheel; direct dependency pins, no LLM credentials, reusable weight cache, avoid copying local secret files. |
+-| `embedding_service/smoke.py` (new) | Synthetic actual-model health and vector/norm sanity check plus two reported cosine similarities. Not a benchmark or unit-test substitute. |
+-| `compose.embeddings.yml` (new) | Opt-in overlay adds encoder container, health gate and persistent `embedding_cache`, dependencies for `seed` and `empath`. Does not expose host port. No changes to existing DB/NimbusDesk volume names. |
+-| `.env.example` | Shows overlay and profile selection; avoid duplicate active EMPATH_CONFIG. |
+-| `Makefile` | Build embedding image only if overlay active; wait window 900 seconds; seed starts healthy encoder if required; new `make embedding-check`. Existing targets preserved. |
+-| `src/empath/deployment.py` | Local RAG/memory health metadata checks, safe stage and exception-type logging instead of generic diagnostic. Original external model metadata behavior unchanged. |
+-| `Dockerfile` | Test stage includes Compose YAML and encoder source so static/API tests work inside container without ML dependencies. Production stage unchanged. |
+-| `pyproject.toml`, `src/empath/api.py`, `compose.yml` | Version and image tags 0.13.2; main app dependency constraints unchanged. |
+-| `tests/test_local_embeddings.py` (new) | 21 test cases: profile, local validation, old/new fingerprints, API/client mock roundtrip, batching, contract errors, safe service errors, overlay, readiness, diagnostic redaction. |
+-| `tests/test_rag.py`, `tests/test_longterm.py` | Existing optional PostgreSQL integration tests extended with vector dimension/fingerprint transition and rebuild assertions. Skipped locally because no database. |
+-| `README.md`, `CHANGELOG.md`, `docs/*` | Current runbook, architecture as-is/to-be, migration/rollback, exact test output, diff, retained prior iteration docs/specifications. |
++| `src/empath/observability.py` | Attach safe tool name/outcome/error type, attempt index, trusted prompt hash, model parameters where available. Calculate configurable USD cost from disjoint input/cache/output counts. Refuse missing normalized cache counters by default. Track partial cost totals and handle fragmented SSE frames; observe first text after successful ASGI send. |
++| `src/empath/reliability.py` | Bind callback fallback parent to attempt context; pass actual tool name; detect ToolMessage error status; pass error type only. Repeated-tool budget now uses callback name when available. |
++| `src/empath/api.py` | Pass budget to preparation for prompt hash; explicit streaming attempt span; include estimated cost/counter coverage in metadata logs. |
++| `src/empath/jaeger.py` | Read-only Jaeger v3 fetch, metadata projection, deduplication and missing-parent detection. |
++| `tests/test_observability.py`, `tests/test_jaeger.py` | Five additional tests for cost, tool metadata, callback parent, split SSE, and trace projection. |
++| `tests/test_tools.py` | Preserve user's working numeric assertion; remove duplicate final assertion. |
++| `.env.example` | Optional Kimi pricing, date/source; no real credentials. |
++| `pyproject.toml`, `uv.lock` | Project version 0.13.3 only; pytest cache under `/tmp`. All third-party pins remain. Offline lock check passed. |
++| `compose.yml`, `compose.embeddings.yml` | Image tags 0.13.3; existing volumes and service topology preserved. |
++| `README.md`, `CHANGELOG.md`, `docs/` | Upgrade instructions, actual evidence, limitations and historical snapshots. |
+ 
+-## Unchanged boundaries
++## Pricing snapshot
+ 
+-Deep Agents, LLM Factory, ChatMoonshot, tool definitions, Skills, Subagents, request/confirmation contracts, authorization, journal, conversation checkpoints, PostgreSQL schema, data corpus, NimbusDesk SQLite and agent prompts unchanged. No extra app dependencies. All prior profiles continue to require their own original model/embedding keys. No automatic upgrade of old fact vectors; owner rebuild needed. RAG snapshots atomically reindexed. No support for sparse embeddings or reranking in this iteration. No hard service network isolation or production scaling. Full Docker run, lock resolution, resource measurements, real BGE-M3 inference and retrieval benchmark pending.
++Source: https://platform.kimi.ai/ (public Kimi K3 model pricing, checked 2026-12-13). USD per 1M tokens: input 3.00, cache hit 0.30, short-lived cache write 3.00, output 15.00. These are configurable estimates, not an invoice. Cache duration, discounts, actual provider usage details, possible duplicate usage in streaming, and normalization must be reconciled with provider billing before claiming accurate costs. Unknown pricing or cache details are reported explicitly; do not silently assume all tokens are uncached.
+--- /dev/null
++++ b/docs/CHANGES_ITERATION_12a.2.md
+@@ -0,0 +1,28 @@
++# Changes 12a.1 → 12a.2 (0.13.2)
++
++## Trigger and decisions
++
++The previous Mac deployment reached `rag.seed` and failed due to OpenAI 429 no credits. Use BGE-M3 locally for both retrieval and explicit long-term memory; keep Kimi K3 as the generation model. Choose a separate service rather than importing torch into the API process: independent build and weights cache, no GPU requirement, no changes to agent runtime. Choose opt-in `compose.embeddings.yml` rather than forcing every OpenAI deployment to download weights. Use direct HTTP for local raw strings rather than OpenAI tokenization. The new endpoint is intentionally a small private contract, not a generic OpenAI server. Keep original configs and fingerprints intact. All choices preserve existing application logic where possible.
++
++| File | Change and rationale |
++|---|---|
++| `src/empath/config.py` | Adds `embedding_provider` (`openai` default / `local`), nullable `api_key_env`, `model_revision` and validation. Local requires no key, pinned 40-char revision and HTTP(S) `/v1` URL without userinfo/query/fragment. Existing cloud settings remain valid. Encoding profile constant identifies normalization/truncation semantics. |
++| `src/empath/embeddings.py` (new) | HTTP client, bounded batches, timeouts, disabled retries/proxy redirects, raw strings; validates metadata, response count/order, dimension/finite/nonzero values; no fallback. Adds metadata-only `embedding.local` span and batch size. |
++| `src/empath/rag.py` | Selects local client only for the local provider; existing OpenAI path unchanged. Fingerprint includes provider/revision/encoding profile for local, preserves legacy representation for OpenAI. Atomic seed and authorized retrieval unchanged. `longterm.py` imports the same factory/fingerprint and needs no source change. |
++| `configs/nimbusdesk-kimi-local.yml` (new) | Generation = unchanged Kimi profile; RAG and memory = fixed BGE-M3, 1024, internal URL and pinned revision, `api_key_env: null`. Prevents accidental paid fallback and removes OpenAI env requirements. |
++| `embedding_service/server.py` (new) | Private FastAPI contract, CPU encoder loaded and warmed up in lifespan, pinned dense safetensors download, no remote code, normalized embeddings, 2048 token limit, serialized encode. Safe errors do not echo user input. |
++| `embedding_service/Dockerfile`, `requirements.txt`, `.dockerignore` (new) | Separate non-root Python 3.13.5 CPU image; choose amd64 CPU index or arm64 CPU wheel; direct dependency pins, no LLM credentials, reusable weight cache, avoid copying local secret files. |
++| `embedding_service/smoke.py` (new) | Synthetic actual-model health and vector/norm sanity check plus two reported cosine similarities. Not a benchmark or unit-test substitute. |
++| `compose.embeddings.yml` (new) | Opt-in overlay adds encoder container, health gate and persistent `embedding_cache`, dependencies for `seed` and `empath`. Does not expose host port. No changes to existing DB/NimbusDesk volume names. |
++| `.env.example` | Shows overlay and profile selection; avoid duplicate active EMPATH_CONFIG. |
++| `Makefile` | Build embedding image only if overlay active; wait window 900 seconds; seed starts healthy encoder if required; new `make embedding-check`. Existing targets preserved. |
++| `src/empath/deployment.py` | Local RAG/memory health metadata checks, safe stage and exception-type logging instead of generic diagnostic. Original external model metadata behavior unchanged. |
++| `Dockerfile` | Test stage includes Compose YAML and encoder source so static/API tests work inside container without ML dependencies. Production stage unchanged. |
++| `pyproject.toml`, `src/empath/api.py`, `compose.yml` | Version and image tags 0.13.2; main app dependency constraints unchanged. |
++| `tests/test_local_embeddings.py` (new) | 21 test cases: profile, local validation, old/new fingerprints, API/client mock roundtrip, batching, contract errors, safe service errors, overlay, readiness, diagnostic redaction. |
++| `tests/test_rag.py`, `tests/test_longterm.py` | Existing optional PostgreSQL integration tests extended with vector dimension/fingerprint transition and rebuild assertions. Skipped locally because no database. |
++| `README.md`, `CHANGELOG.md`, `docs/*` | Current runbook, architecture as-is/to-be, migration/rollback, exact test output, diff, retained prior iteration docs/specifications. |
++
++## Unchanged boundaries
++
++Deep Agents, LLM Factory, ChatMoonshot, tool definitions, Skills, Subagents, request/confirmation contracts, authorization, journal, conversation checkpoints, PostgreSQL schema, data corpus, NimbusDesk SQLite and agent prompts unchanged. No extra app dependencies. All prior profiles continue to require their own original model/embedding keys. No automatic upgrade of old fact vectors; owner rebuild needed. RAG snapshots atomically reindexed. No support for sparse embeddings or reranking in this iteration. No hard service network isolation or production scaling. Full Docker run, lock resolution, resource measurements, real BGE-M3 inference and retrieval benchmark pending.
+--- a/docs/TESTING.md
++++ b/docs/TESTING.md
+@@ -1,13 +1,17 @@
+-# Testing 12a.2 — local evidence and required deployment checks
++# Testing 12a.3
+ 
+-## Actual executed regression suite
++## Evidence from the user's 0.13.2
+ 
+-Command: `python -m pytest -q -rs -p no:cacheprovider` in extracted project directory, CPython 3.13.5. The previous archive independently reran at 120 passed, 9 skipped (1.32s). Current suite 141 passed, 9 skipped (1.27s). Python `compileall` succeeded for src, embedding_service, tests. Local FastAPI test routes were exercised with fake encoder; no actual weights, API calls or credentials used. The output follows:
++Real macOS Docker deployment, health checks, Kimi, local BGE-M3, memory lifecycle, ticket proposal/confirmation/replay, and Jaeger traces were observed in the conversation. After the user's numeric test fix: `150 passed in 1.49s` (no skipped). This is not a test result for 0.13.3.
++
++## Executed on 0.13.3 in the authoring environment
++
++Python 3.13.5; local environment (not the locked Docker environment). `uv lock --check --offline` succeeded and resolved 98 packages. `python -m compileall -q src tests embedding_service` succeeded. The local suite had 146 passed, 9 skipped; five additional tests vs 0.13.2. Actual output:
+ 
+ ```text
+-............................s........................................... [ 48%]
+-.s........s..................s...........s...............s...........s.. [ 96%]
+-....ss                                                                   [100%]
++.............................s.......................................... [ 46%]
++..s........s......................s...........s...............s......... [ 92%]
++..s......ss                                                              [100%]
+ =========================== short test summary info ============================
+ SKIPPED [1] tests/test_journal.py:122: EMPATH_TEST_DATABASE_URL not configured
+ SKIPPED [1] tests/test_longterm.py:131: Dedicated disposable pgvector database required
+@@ -18,20 +22,19 @@
+ SKIPPED [1] tests/test_subagents.py:89: could not import 'deepagents': No module named 'deepagents'
+ SKIPPED [1] tests/test_tools.py:43: could not import 'langchain_core.tools': No module named 'langchain_core'
+ SKIPPED [1] tests/test_tools.py:50: could not import 'deepagents': No module named 'deepagents'
+-141 passed, 9 skipped in 1.27s
++146 passed, 9 skipped in 1.57s
+ ```
+ 
+-New 21 cases cover config validation (including absence of OpenAI key), profile identity, legacy fingerprint compatibility, revision changes, actual HTTP route/client integration via TestClient and fake encoder with batches, wrong metadata/count/index/dimension/type/zero vectors, validation redaction, inference error redaction, overlay and readiness, safe deployment diagnostics. Existing RAG and memory integration tests were extended for transition to different dimensions but remain skipped here. Four DB tests and five SDK tests were skipped (see exact output). Test-stage Dockerfile now includes compose config and embedding source; test image still requires actual build verification.
++## Required acceptance on MacBook
+ 
+-## On the user's Mac (not yet executed for 12a.2)
++1. Copy your rotated `.env` locally, retain existing database password and identity configuration as appropriate. Never upload secrets. Verify lock with `uv lock --check --offline` if uv is installed. `make test`: target 155 passed, zero skipped; this is an expectation, not an achieved result.
++2. `make up`, `make health`. Use existing Compose volumes; do not use `make clean` or `down -v`. Make a fresh tool/RAG chat and a streaming chat. Confirm SSE final response and completion.
++3. Export trace projection: `uv run --locked python -m empath.jaeger --operation 'POST /chat' --hours 1 > /tmp/empath-chat-133.json`; repeat with `POST /chat/stream`. If uv is unavailable locally: `docker compose exec -T empath python -m empath.jaeger --url http://jaeger:16686 --operation 'POST /chat' --hours 1`.
++4. Check new tool spans for `tool.name` and `tool.outcome`; ensure model/tool parents are present in complete traces, not just a filtered subset. Old 0.13.2 traces may coexist; select a fresh request ID. Validate that no raw prompts, tool args or private data appear in new custom telemetry.
++5. Set opt-in pricing as in `.env.example` and recreate Empath. Confirm token counters and cost status. Verify cache detail presence and compare actual normalized usage with provider response/billing. Unknown cost is not zero. Check for duplicate usage reporting in SSE. Pricing estimates must not be used as verified invoice totals before this check.
++6. Streaming TTFT: positive and no larger than total latency for successful nonempty stream. For failure before any visible text, no TTFT. Compare server-side measurement against independent client SSE timing in next iteration.
++7. Complete separate cross-tenant/user isolation and concurrent confirmation checks. Evaluation, load, release gate and aggregated percentiles are deferred.
+ 
+-1. Stop old stack without `-v`, retain volumes/password/auth. Select overlay and profile (README); inspect `docker compose config --services`.
+-2. `docker compose up -d --build --wait --wait-timeout 900 embeddings`; `docker compose ps -a`; inspect `docker compose logs --tail=100 embeddings`. Verify actual model download and warmup on host architecture, non-root cache access and CPU inference.
+-3. `make embedding-check`: finite unit-length vectors, dimension 1024, matching model revision/encoding profile, count=3; two cosine values reported. Related score should usually exceed unrelated, but this single example is not a retrieval evaluation.
+-4. `make lock`, `make up`, `docker compose ps -a`, `make health`: seed exits 0; `rag_embeddings`, `memory_embeddings`, index, Empath, NimbusDesk and Jaeger checks true; llm_metadata separate.
+-5. Authenticated chat and SSE queries against NimbusDesk; verify expected account, relevant public corpus source, no unauthorized sources. Check Jaeger spans and no duplicate token accounting. Repeat with persistent conversation ID and restart. Save/retrieve/rebuild fact per owner; verify old incompatible fact hidden until rebuild, tombstones unaffected. `make test` executes actual PostgreSQL/SDK integration tests against disposable DB; report failures/skips. Do not delete real volumes.
+-6. Repeat `make seed` unchanged, verify same revision; confirm cache persisted across ordinary down/up. Use dedicated disposable test DB for actual mixed-dimension transition test. Measure p50/p95 embedding duration, TTFT and concurrency in evaluation iteration, not here.
++## Limits
+ 
+-## Not verified here
+-
+-Docker CLI unavailable in authoring environment. No container image build, dependency installation for embedding image, resolved transitive dependencies, `uv.lock`, BGE-M3 weights, CPU architecture runtime, memory consumption, real retrieval quality, actual PostgreSQL mixed-dimension migration, full Kimi application or live telemetry. Prior user terminal verifies 12a.1 Docker build and raw Kimi/Deep Agents tests but not this release. No claim of production readiness. No Ruff executable available. Preserve and inspect generated app lock, pin image digests and encoder transitive dependency lock before release.
++No Docker daemon, real Kimi API, dedicated pgvector database or installed Deep Agents in authoring environment. No claim that 0.13.3 passed full Docker tests. Jaeger v3 export tested on synthetic JSON only; user's v3 endpoint is known to respond but new Python client is not yet verified against it. Tool metadata callback tested with stub, not native SDK here.
+--- /dev/null
++++ b/docs/TESTING_ITERATION_12a.2.md
+@@ -0,0 +1,37 @@
++# Testing 12a.2 — local evidence and required deployment checks
++
++## Actual executed regression suite
++
++Command: `python -m pytest -q -rs -p no:cacheprovider` in extracted project directory, CPython 3.13.5. The previous archive independently reran at 120 passed, 9 skipped (1.32s). Current suite 141 passed, 9 skipped (1.27s). Python `compileall` succeeded for src, embedding_service, tests. Local FastAPI test routes were exercised with fake encoder; no actual weights, API calls or credentials used. The output follows:
++
++```text
++............................s........................................... [ 48%]
++.s........s..................s...........s...............s...........s.. [ 96%]
++....ss                                                                   [100%]
++=========================== short test summary info ============================
++SKIPPED [1] tests/test_journal.py:122: EMPATH_TEST_DATABASE_URL not configured
++SKIPPED [1] tests/test_longterm.py:131: Dedicated disposable pgvector database required
++SKIPPED [1] tests/test_memory.py:89: EMPATH_TEST_DATABASE_URL not configured
++SKIPPED [1] tests/test_rag.py:77: Dedicated disposable pgvector database required
++SKIPPED [1] tests/test_reliability.py:112: could not import 'deepagents': No module named 'deepagents'
++SKIPPED [1] tests/test_skills.py:69: could not import 'deepagents': No module named 'deepagents'
++SKIPPED [1] tests/test_subagents.py:89: could not import 'deepagents': No module named 'deepagents'
++SKIPPED [1] tests/test_tools.py:43: could not import 'langchain_core.tools': No module named 'langchain_core'
++SKIPPED [1] tests/test_tools.py:50: could not import 'deepagents': No module named 'deepagents'
++141 passed, 9 skipped in 1.27s
++```
++
++New 21 cases cover config validation (including absence of OpenAI key), profile identity, legacy fingerprint compatibility, revision changes, actual HTTP route/client integration via TestClient and fake encoder with batches, wrong metadata/count/index/dimension/type/zero vectors, validation redaction, inference error redaction, overlay and readiness, safe deployment diagnostics. Existing RAG and memory integration tests were extended for transition to different dimensions but remain skipped here. Four DB tests and five SDK tests were skipped (see exact output). Test-stage Dockerfile now includes compose config and embedding source; test image still requires actual build verification.
++
++## On the user's Mac (not yet executed for 12a.2)
++
++1. Stop old stack without `-v`, retain volumes/password/auth. Select overlay and profile (README); inspect `docker compose config --services`.
++2. `docker compose up -d --build --wait --wait-timeout 900 embeddings`; `docker compose ps -a`; inspect `docker compose logs --tail=100 embeddings`. Verify actual model download and warmup on host architecture, non-root cache access and CPU inference.
++3. `make embedding-check`: finite unit-length vectors, dimension 1024, matching model revision/encoding profile, count=3; two cosine values reported. Related score should usually exceed unrelated, but this single example is not a retrieval evaluation.
++4. `make lock`, `make up`, `docker compose ps -a`, `make health`: seed exits 0; `rag_embeddings`, `memory_embeddings`, index, Empath, NimbusDesk and Jaeger checks true; llm_metadata separate.
++5. Authenticated chat and SSE queries against NimbusDesk; verify expected account, relevant public corpus source, no unauthorized sources. Check Jaeger spans and no duplicate token accounting. Repeat with persistent conversation ID and restart. Save/retrieve/rebuild fact per owner; verify old incompatible fact hidden until rebuild, tombstones unaffected. `make test` executes actual PostgreSQL/SDK integration tests against disposable DB; report failures/skips. Do not delete real volumes.
++6. Repeat `make seed` unchanged, verify same revision; confirm cache persisted across ordinary down/up. Use dedicated disposable test DB for actual mixed-dimension transition test. Measure p50/p95 embedding duration, TTFT and concurrency in evaluation iteration, not here.
++
++## Not verified here
++
++Docker CLI unavailable in authoring environment. No container image build, dependency installation for embedding image, resolved transitive dependencies, `uv.lock`, BGE-M3 weights, CPU architecture runtime, memory consumption, real retrieval quality, actual PostgreSQL mixed-dimension migration, full Kimi application or live telemetry. Prior user terminal verifies 12a.1 Docker build and raw Kimi/Deep Agents tests but not this release. No claim of production readiness. No Ruff executable available. Preserve and inspect generated app lock, pin image digests and encoder transitive dependency lock before release.
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,6 +1,6 @@
+ [project]
+ name = "empath"
+-version = "0.13.2"
++version = "0.13.3"
+ description = "Minimal Empath agent application scaffold"
+ requires-python = ">=3.13,<3.14"
+ dependencies = [
+@@ -42,3 +42,4 @@
+ [tool.pytest.ini_options]
+ testpaths = ["tests"]
+ pythonpath = ["src"]
++cache_dir = "/tmp/empath-pytest-cache"
+--- a/src/empath/api.py
++++ b/src/empath/api.py
+@@ -16,7 +16,7 @@
+ 
+ from empath.agent.factory import build_input, create_agent
+ from empath import longterm
+-from empath.observability import RequestTelemetry, observed, setup as setup_telemetry, span, summary
++from empath.observability import RequestTelemetry, observed, setup as setup_telemetry, span, summary, prompt_version
+ from empath.config import load_config
+ from empath.memory import conversation_guard, graph_options, open_checkpointer
+ from empath.journal import open_journal
+@@ -158,8 +158,10 @@
+                                        body.model_dump(mode="json"))
+ 
+     @observed("agent.prepare")
+-    def prepare(prompt: str, identity, config=None):
++    def prepare(prompt: str, identity, config=None, budget=None):
+         config = config if config is not None else load_config(path)
++        if budget is not None and hasattr(config, "agent"):
++            budget.telemetry.prompt_version = prompt_version(config)
+         saver = app.state.checkpointer
+         options = {}
+         if saver is not None:
+@@ -225,13 +227,14 @@
+             async with capacity(running, budget.limits.max_concurrency, request_id):
+                 async with conversation_guard(active, thread):
+                     agent, payload = await budget.wait(
+-                        lambda: run_in_threadpool(prepare, body.prompt, identity))
+-                    async with aclosing(stream_events(
+-                        agent, payload, request_id, conversation_id,
+-                        thread=thread, budget=budget
+-                    )) as events:
+-                        async for event in events:
+-                            yield event
++                        lambda: run_in_threadpool(prepare, body.prompt, identity, None, budget))
++                    with span("agent.attempt", attempt=1):
++                        async with aclosing(stream_events(
++                            agent, payload, request_id, conversation_id,
++                            thread=thread, budget=budget
++                        )) as events:
++                            async for event in events:
++                                yield event
+         except HTTPException as exc:
+             code = "conversation_busy" if exc.status_code == 409 else "server_busy"
+             yield _event("request.failed", request_id, code=code)
+@@ -282,7 +285,7 @@
+                                for a in [cfg.agent, *cfg.agent.subagents]):
+                             attempts = budget.limits.max_readonly_attempts
+                     result = await invoke_readonly(
+-                        budget, lambda: run_in_threadpool(prepare, body.prompt, identity, cfg),
++                        budget, lambda: run_in_threadpool(prepare, body.prompt, identity, cfg, budget),
+                         thread, attempts=attempts)
+                     text = _final(result)
+                     budget.check_output(len(text))
+@@ -306,7 +309,7 @@
+             raise HTTPException(status, code, headers={"X-Request-ID": request_id}) from None
+         finally:
+             budget.telemetry.close()
+-            summary(event="execution", request_id=request_id, model_calls=budget.models, tool_calls=budget.tools, input_tokens=budget.telemetry.tokens_in, output_tokens=budget.telemetry.tokens_out, usage_reports=budget.telemetry.usage_reports)
++            summary(event="execution", request_id=request_id, model_calls=budget.models, tool_calls=budget.tools, input_tokens=budget.telemetry.tokens_in, output_tokens=budget.telemetry.tokens_out, usage_reports=budget.telemetry.usage_reports, **budget.telemetry.totals())
+ 
+     async def recorded_stream(body, row, cid, identity, budget):
+         request_id = row["request_id"]
+@@ -328,7 +331,7 @@
+                     yield event
+         finally:
+             budget.telemetry.close()
+-            summary(event="execution", request_id=request_id, model_calls=budget.models, tool_calls=budget.tools, input_tokens=budget.telemetry.tokens_in, output_tokens=budget.telemetry.tokens_out, usage_reports=budget.telemetry.usage_reports)
++            summary(event="execution", request_id=request_id, model_calls=budget.models, tool_calls=budget.tools, input_tokens=budget.telemetry.tokens_in, output_tokens=budget.telemetry.tokens_out, usage_reports=budget.telemetry.usage_reports, **budget.telemetry.totals())
+             if not terminal:
+                 with CancelScope(shield=True):
+                     await journal.finish(row, "cancelled", error="stream_closed")
+--- /dev/null
++++ b/src/empath/jaeger.py
+@@ -0,0 +1,71 @@
++"""Read-only Jaeger v3 export: metadata summaries, not raw request contents."""
++import argparse
++import json
++from datetime import datetime, timedelta, timezone
++
++import httpx
++
++
++def _spans(value):
++    if isinstance(value, dict):
++        if 'spanId' in value and 'traceId' in value and 'name' in value:
++            yield value
++        else:
++            for child in value.values():
++                yield from _spans(child)
++    elif isinstance(value, list):
++        for child in value:
++            yield from _spans(child)
++
++
++def summarize(payload):
++    spans = {(s['traceId'], s['spanId']): s for s in _spans(payload)}
++    result = []
++    for (tid, sid), s in spans.items():
++        parent = s.get('parentSpanId')
++        duration = (int(s['endTimeUnixNano']) - int(s['startTimeUnixNano'])) / 1e6
++        attrs = {}
++        for a in s.get('attributes') or []:
++            key = a.get('key', '')
++            if key in {'request.id', 'request.outcome', 'request.ttft_ms', 'http.status_code',
++                       'http.response.status_code', 'tool.name', 'tool.outcome', 'tool.error_type',
++                       'llm.model', 'llm.input_tokens', 'llm.output_tokens', 'llm.cache_read_tokens',
++                       'llm.cache_creation_tokens', 'llm.cost_usd', 'llm.cost_status', 'llm.ttft_ms',
++                       'prompt.version', 'agent.attempt', 'retrieval.count'}:
++                value = a.get('value', {})
++                attrs[key] = next(iter(value.values()), None)
++        result.append({'trace_id': tid, 'span_id': sid, 'parent_span_id': parent,
++                       'missing_parent': bool(parent and (tid, parent) not in spans),
++                       'name': s['name'], 'duration_ms': duration, 'attributes': attrs})
++    return {'trace_count': len({tid for tid, _ in spans}), 'span_count': len(spans),
++            'missing_parent_count': sum(s['missing_parent'] for s in result), 'spans': result}
++
++
++def fetch(base_url='http://127.0.0.1:16686', operation='POST /chat', hours=24, limit=20):
++    now = datetime.now(timezone.utc)
++    params = {'query.serviceName': 'empath', 'query.operationName': operation,
++              'query.startTimeMin': (now - timedelta(hours=hours)).isoformat(),
++              'query.startTimeMax': now.isoformat(), 'query.searchDepth': limit}
++    with httpx.Client(timeout=30, trust_env=False) as client:
++        response = client.get(base_url.rstrip('/') + '/api/v3/traces', params=params)
++        response.raise_for_status()
++        # Gateway may return a JSON object or a sequence of JSON objects.
++        try:
++            payload = response.json()
++        except ValueError:
++            payload = [json.loads(line) for line in response.text.splitlines() if line.strip()]
++        return summarize(payload)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--url', default='http://127.0.0.1:16686')
++    parser.add_argument('--operation', default='POST /chat')
++    parser.add_argument('--hours', type=int, default=24)
++    parser.add_argument('--limit', type=int, default=20)
++    args = parser.parse_args()
++    print(json.dumps(fetch(args.url, args.operation, args.hours, args.limit), indent=2))
++
++
++if __name__ == '__main__':
++    main()
+--- a/src/empath/observability.py
++++ b/src/empath/observability.py
+@@ -1,5 +1,8 @@
+ """Metadata-only telemetry; never export message bodies or exception text."""
+ import json
++import re
++import hashlib
++from decimal import Decimal, InvalidOperation
+ import logging
+ import os
+ import time
+@@ -67,12 +70,75 @@
+     return decorate
+ 
+ 
++def prompt_version(config):
++    """Fingerprint trusted prompt and skill files, never user memory or input."""
++    from empath.config import ROOT
++    digest = hashlib.sha256()
++    for agent in [config.agent, *config.agent.subagents]:
++        digest.update((ROOT / agent.system_prompt).read_bytes())
++        for name in sorted(agent.skills):
++            digest.update((ROOT / "skills" / name / "SKILL.md").read_bytes())
++    return digest.hexdigest()
++
++
++def calculate_cost(model, reports, pricing):
++    """Rates in USD per million; require explicit cache accounting semantics."""
++    if not isinstance(model, str) or model not in pricing:
++        return None, "pricing_not_configured"
++    try:
++        rate = pricing[model]
++        total = Decimal(0)
++        for usage in reports:
++            details = usage.get("input_token_details") or {}
++            if not isinstance(details, dict):
++                return None, "invalid_usage"
++            if not {"cache_read", "cache_creation"}.issubset(details) and rate.get("require_cache_details", True):
++                return None, "cache_usage_unavailable"
++            read = details.get("cache_read", 0)
++            write = details.get("cache_creation", 0)
++            if any(type(n) is not int or n < 0 for n in (read, write)):
++                return None, "invalid_usage"
++            # LangChain normalized usage: cache tokens are subsets of input_tokens.
++            normal = usage["input_tokens"] - read - write
++            if normal < 0:
++                return None, "invalid_usage"
++            for key, n in (("input", normal), ("cache_read", read),
++                           ("cache_creation", write), ("output", usage["output_tokens"])):
++                r = Decimal(str(rate[key]))
++                if not r.is_finite() or r < 0:
++                    return None, "invalid_pricing"
++                total += r * n / 1_000_000
++        return float(total), "estimated"
++    except (KeyError, TypeError, ValueError, InvalidOperation, OverflowError):
++        return None, "invalid_pricing"
++
++
++def load_pricing():
++    # Explicit opt-in; no invented or stale provider prices.
++    raw = os.getenv("EMPATH_LLM_PRICING", "{}")
++    try:
++        data = json.loads(raw)
++        return data if isinstance(data, dict) else {}
++    except ValueError:
++        return {}
++
++
++def safe_name(value):
++    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.:/-]{1,128}", value) else "unknown"
++
++
+ class Calls:
+     def __init__(self):
+         self.lock = Lock()
+         self.runs = {}
+         self.tokens_in = self.tokens_out = self.usage_reports = 0
+         self.root = trace.get_current_span()
++        self.pricing = load_pricing()
++        self.prompt_version = None
++        self.attempt = 1
++        self.cost_usd = 0.0
++        self.cost_reports = 0
++        self.cache_read = self.cache_creation = 0
+         self.tracer = trace.get_tracer("empath")
+ 
+     def start(self, kind, run_id, parent_run_id=None, **kwargs):
+@@ -80,38 +146,49 @@
+             parent = self.runs.get(parent_run_id)
+             ctx = trace.set_span_in_context(parent[0] if parent else self.root)
+             s = self.tracer.start_span(kind, context=ctx)
++            s.set_attribute("agent.attempt", self.attempt)
++            if self.prompt_version:
++                s.set_attribute("prompt.version", self.prompt_version)
++            if kind == "tool.call":
++                s.set_attribute("tool.name", safe_name(kwargs.get("tool_name")))
+             if kind == "llm.call":
+                 params = kwargs.get("invocation_params") or {}
+                 model = params.get("model_name") or params.get("model")
+                 if isinstance(model, str):
+-                    s.set_attribute("llm.model", model[:128])
++                    s.set_attribute("llm.model", safe_name(model))
+                 for key in ("temperature", "max_tokens", "top_p"):
+                     if isinstance(params.get(key), (int, float)):
+                         s.set_attribute("llm."+key, params[key])
+-                s.set_attribute("llm.cost_status", "pricing_not_configured")
+-            self.runs[run_id] = (s, time.monotonic(), False)
++                if params.get("reasoning_effort") in ("low", "high", "max"):
++                    s.set_attribute("llm.reasoning_effort", params["reasoning_effort"])
++                s.set_attribute("llm.cost_status", "usage_unavailable")
++            self.runs[run_id] = (s, time.monotonic(), False, kind, model if kind == "llm.call" else None)
+ 
+     def token(self, run_id, token):
+         if not token or not token.strip():
+             return
+         with self.lock:
+             if run_id in self.runs:
+-                s, start, seen = self.runs[run_id]
++                s, start, seen, kind, model = self.runs[run_id]
+                 if not seen:
+                     s.set_attribute("llm.ttft_ms", (time.monotonic()-start)*1000)
+-                    self.runs[run_id] = (s, start, True)
+-
+-    def end(self, run_id, result=None, failed=False):
++                    self.runs[run_id] = (s, start, True, kind, model)
++
++    def end(self, run_id, result=None, failed=False, error_type=None):
+         with self.lock:
+             entry = self.runs.pop(run_id, None)
+             if not entry:
+                 return
+-            s = entry[0]
++            s, _, _, kind, model = entry
++            if kind == "tool.call":
++                s.set_attribute("tool.outcome", "error" if failed else "success")
++                if failed and error_type:
++                    s.set_attribute("tool.error_type", safe_name(error_type))
+             if result is not None:
+                 usage = [getattr(getattr(g, "message", None), "usage_metadata", None)
+                          for group in getattr(result, "generations", []) for g in group]
+                 reports = [u for u in usage if isinstance(u, dict) and
+-                           all(isinstance(u.get(k), int) and u[k]>=0 for k in ("input_tokens", "output_tokens"))]
++                           all(type(u.get(k)) is int and u[k]>=0 for k in ("input_tokens", "output_tokens"))]
+                 if reports:
+                     i = sum(u["input_tokens"] for u in reports)
+                     o = sum(u["output_tokens"] for u in reports)
+@@ -120,9 +197,28 @@
+                     self.usage_reports += 1
+                     s.set_attribute("llm.input_tokens", i)
+                     s.set_attribute("llm.output_tokens", o)
++                    for key in ("cache_read", "cache_creation"):
++                        values = [(u.get("input_token_details") or {}).get(key) for u in reports
++                                  if isinstance(u.get("input_token_details"), dict)]
++                        if values and all(type(v) is int and v >= 0 for v in values):
++                            count = sum(values)
++                            setattr(self, key, getattr(self, key) + count)
++                            s.set_attribute("llm." + key + "_tokens", count)
++                    cost, status = calculate_cost(model, reports, self.pricing)
++                    s.set_attribute("llm.cost_status", status)
++                    if cost is not None:
++                        self.cost_usd += cost
++                        self.cost_reports += 1
++                        s.set_attribute("llm.cost_usd", cost)
+             if failed:
+                 s.set_status(Status(StatusCode.ERROR))
+             s.end()
++
++    def totals(self):
++        return {"cache_read_tokens": self.cache_read, "cache_creation_tokens": self.cache_creation,
++                "estimated_cost_usd": self.cost_usd if self.cost_reports else None,
++                "cost_complete": self.cost_reports == self.usage_reports and self.cost_reports > 0,
++                "cost_reports": self.cost_reports}
+ 
+     def close(self):
+         for key in list(self.runs):
+@@ -154,9 +250,11 @@
+         outcome = 'incomplete'
+         streaming = scope['path'] == '/chat/stream'
+         request_id = None
++        pending = b""
+         with span('chat.request', **{'http.route': scope['path']}) as root:
+             async def tracked_send(message):
+-                nonlocal first, status, outcome, request_id
++                nonlocal first, status, outcome, request_id, pending
++                await send(message)
+                 if message['type'] == 'http.response.start':
+                     status = message['status']
+                     for key, value in message.get('headers', []):
+@@ -166,7 +264,13 @@
+                     body = message.get('body', b'')
+                     try:
+                         if streaming:
+-                            for frame in body.decode().split('\n\n'):
++                            pending += body
++                            frames = pending.split(b'\n\n')
++                            pending = frames.pop()
++                            if len(pending) > 1_000_000:
++                                pending = b''
++                            for frame in frames:
++                                frame = frame.decode()
+                                 lines = frame.splitlines()
+                                 if len(lines) < 2:
+                                     continue
+@@ -187,7 +291,6 @@
+                             outcome = 'completed'
+                     except (ValueError, UnicodeError, TypeError):
+                         pass
+-                await send(message)
+             try:
+                 await self.app(scope, receive, tracked_send)
+                 if status >= 400:
+--- a/src/empath/reliability.py
++++ b/src/empath/reliability.py
+@@ -8,6 +8,7 @@
+ 
+ from fastapi import HTTPException
+ from empath.observability import Calls, span
++from opentelemetry import trace
+ from pydantic import BaseModel, ConfigDict, Field
+ 
+ 
+@@ -76,6 +77,7 @@
+         from langchain_core.callbacks import BaseCallbackHandler
+ 
+         budget = self
++        budget.telemetry.root = trace.get_current_span()
+ 
+         class Handler(BaseCallbackHandler):
+             raise_error = True
+@@ -92,8 +94,9 @@
+                 budget.telemetry.start("llm.call", **kwargs) if "run_id" in kwargs else None
+ 
+             def on_tool_start(self, serialized, input_str, **kwargs):
+-                budget.count("tool", ((serialized or {}).get("name"), input_str))
+-                budget.telemetry.start("tool.call", **kwargs) if "run_id" in kwargs else None
++                name = kwargs.get("name") or (serialized or {}).get("name")
++                budget.count("tool", (name, input_str))
++                budget.telemetry.start("tool.call", tool_name=name, **kwargs) if "run_id" in kwargs else None
+ 
+             def on_llm_new_token(self, token, *, run_id, **kwargs):
+                 budget.telemetry.token(run_id, token)
+@@ -105,10 +108,10 @@
+                 budget.telemetry.end(run_id, failed=True)
+ 
+             def on_tool_end(self, output, *, run_id, **kwargs):
+-                budget.telemetry.end(run_id)
++                budget.telemetry.end(run_id, failed=getattr(output, "status", None) == "error")
+ 
+             def on_tool_error(self, error, *, run_id, **kwargs):
+-                budget.telemetry.end(run_id, failed=True)
++                budget.telemetry.end(run_id, failed=True, error_type=type(error).__name__)
+ 
+         config = {"recursion_limit": self.limits.max_steps, "callbacks": [Handler()]}
+         if thread is not None:
+@@ -144,6 +147,7 @@
+         try:
+             agent, payload = await budget.wait(prepare)
+             with span("agent.attempt", attempt=attempt+1):
++                budget.telemetry.attempt = attempt+1
+                 return await budget.wait(lambda: agent.ainvoke(payload, **budget.options(thread)))
+         except Exception as exc:
+             status = getattr(exc, "status_code", None)
+--- /dev/null
++++ b/tests/test_jaeger.py
+@@ -0,0 +1,14 @@
++from empath.jaeger import summarize
++
++
++def test_summary_parent_and_redaction():
++    root = {'traceId':'t','spanId':'a','name':'POST /chat','startTimeUnixNano':'1000000','endTimeUnixNano':'3000000'}
++    child = {**root, 'spanId':'b', 'name':'llm.call', 'parentSpanId':'a', 'attributes':[
++        {'key':'llm.input_tokens','value':{'intValue':'3'}},
++        {'key':'private','value':{'stringValue':'secret'}}]}
++    orphan = {**child, 'spanId':'c','parentSpanId':'missing'}
++    result = summarize({'resourceSpans':[{'scopeSpans':[{'spans':[root, child, orphan, child]}]}]})
++    assert result['trace_count'] == 1 and result['span_count'] == 3
++    assert result['missing_parent_count'] == 1
++    assert result['spans'][0]['duration_ms'] == 2
++    assert 'secret' not in str(result)
+--- a/tests/test_observability.py
++++ b/tests/test_observability.py
+@@ -65,3 +65,77 @@
+     assert 'secret' not in str([s.attributes for s in spans])
+     assert next(s for s in spans if s.name=='tool.call').status.status_code.name=='ERROR'
+     provider.shutdown()
++
++
++def test_cost_cache_and_missing():
++    rates = {'kimi-k3': {'input': 3, 'cache_read': .3, 'cache_creation': 3, 'output': 15}}
++    usage = {'input_tokens': 1000, 'output_tokens': 100,
++             'input_token_details': {'cache_read': 500, 'cache_creation': 200}}
++    import pytest
++    cost, status = obs.calculate_cost('kimi-k3', [usage], rates)
++    assert status == 'estimated'
++    assert cost == pytest.approx((300*3 + 500*.3 + 200*3 + 100*15)/1e6)
++    assert obs.calculate_cost('unknown', [usage], rates)[1] == 'pricing_not_configured'
++    assert obs.calculate_cost('kimi-k3', [{'input_tokens': 100, 'output_tokens': 2}], rates)[1] == 'cache_usage_unavailable'
++    usage['input_token_details']['cache_read'] = 2000
++    assert obs.calculate_cost('kimi-k3', [usage], rates)[1] == 'invalid_usage'
++
++
++def test_tool_metadata_and_attempt(monkeypatch):
++    exporter = InMemorySpanExporter()
++    provider = TracerProvider()
++    provider.add_span_processor(SimpleSpanProcessor(exporter))
++    monkeypatch.setattr(obs.trace, 'get_tracer', provider.get_tracer)
++    with obs.span('agent.attempt') as attempt:
++        calls = obs.Calls()
++        calls.prompt_version = 'a'*64
++        calls.attempt = 2
++        rid = uuid4()
++        calls.start('tool.call', rid, tool_name='get_account')
++        calls.end(rid, failed=True, error_type='TimeoutError')
++        parent_id = attempt.get_span_context().span_id
++    tool = next(s for s in exporter.get_finished_spans() if s.name == 'tool.call')
++    assert tool.parent.span_id == parent_id
++    assert tool.attributes['tool.name'] == 'get_account'
++    assert tool.attributes['tool.outcome'] == 'error'
++    assert tool.attributes['tool.error_type'] == 'TimeoutError'
++    assert tool.attributes['agent.attempt'] == 2
++    assert tool.attributes['prompt.version'] == 'a'*64
++    provider.shutdown()
++
++
++def test_stream_split_frames(monkeypatch):
++    records = []
++    monkeypatch.setattr(obs, 'summary', lambda **kw: records.append(kw))
++    async def app(scope, receive, send):
++        await send({'type': 'http.response.start', 'status': 200})
++        for body in (b'event: message.delta\ndata: {"te', b'xt":"hello"}\n',
++                     b'\nevent: request.completed\ndata: {}\n\n'):
++            await send({'type': 'http.response.body', 'body': body})
++    async def send(message):
++        pass
++    asyncio.run(obs.RequestTelemetry(app)({'type':'http','path':'/chat/stream'}, None, send))
++    assert records[0]['outcome'] == 'completed'
++    assert records[0]['ttft_ms'] is not None
++
++
++def test_budget_callbacks_parent_and_tool_name(monkeypatch, callback_stub):
++    from empath.reliability import Budget, Limits
++    exporter = InMemorySpanExporter()
++    provider = TracerProvider()
++    provider.add_span_processor(SimpleSpanProcessor(exporter))
++    monkeypatch.setattr(obs.trace, 'get_tracer', provider.get_tracer)
++    with obs.span('request'):
++        budget = Budget(Limits())
++        with obs.span('agent.attempt') as attempt:
++            handler = budget.options(None)['config']['callbacks'][0]
++            rid = uuid4()
++            handler.on_tool_start(None, 'private args', name='get_account', run_id=rid)
++            handler.on_tool_end(SimpleNamespace(status='error'), run_id=rid)
++            parent_id = attempt.get_span_context().span_id
++    tool = next(s for s in exporter.get_finished_spans() if s.name == 'tool.call')
++    assert tool.parent.span_id == parent_id
++    assert tool.attributes['tool.name'] == 'get_account'
++    assert tool.attributes['tool.outcome'] == 'error'
++    assert 'private args' not in str(tool.attributes)
++    provider.shutdown()
+--- a/tests/test_tools.py
++++ b/tests/test_tools.py
+@@ -83,4 +83,3 @@
+     assert float(tool_messages[0].content) == pytest.approx(19.0)
+     assert isinstance(result["messages"][-1], AIMessage)
+     assert result["messages"][-1].content == "19"
+-    assert result["messages"][-1].content == "19"
+--- a/uv.lock
++++ b/uv.lock
+@@ -268,7 +268,7 @@
+ 
+ [[package]]
+ name = "empath"
+-version = "0.13.2"
++version = "0.13.3"
+ source = { editable = "." }
+ dependencies = [
+     { name = "anyio" },

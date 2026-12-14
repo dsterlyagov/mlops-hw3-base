@@ -1,0 +1,25 @@
+{
+  "experiment_sha256": "e17d893f113129d08feeee31fe766e500ef98c59f79e96f0bb4b1526694b12f0",
+  "submission_revision": "1.0.0-rc1",
+  "application_version": "0.15.2",
+  "submission_files": {
+    "GNUmakefile": "0f155517254d19b1abc9193c7649658fcbcb96318dcb591a5c3ccc0d0e2dfd80",
+    "submission/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "submission/checks.py": "1e59f029f3e76fa0af9911702b8b147877d98f71710646e925c62e922301a00d",
+    "submission/cli.py": "6dc4e12002db06acfec2e2b1860b9205674b8bd3bd9828025b0a0a14fb5ac7f6",
+    "submission/common.py": "a749b877455f3e577fa7aaeccde095f2c7b9dabbd6753269df990d6b129c0474",
+    "submission/deployment.py": "349986236298d6a9a1d57f8a643e5004c4a95a6370f95871b08467612adf8c02",
+    "submission/fault_trace.py": "f9eb150f0358e7773b65b17a0d23017683efd5e1c77c0f089d4d792d8d8ff820",
+    "submission/gate.py": "d205940b5ff20e1e8a7ac3b79d9c84ba79efdd9995fc2cad3ca3dcd664204bc1",
+    "submission/load.py": "bf5e661331ea6397c785dee5ba56faec5b0d20a5642736ea903fda64237f7020",
+    "submission/load_client.py": "a428745b2e1d74117d5d0800b7e1dbe4d97fad284f2869cec3a4b352ddf5311a",
+    "submission/report.py": "a87b39d2f3970ebc823d984d6bc9903db91047705db55ad68c1f6c05b9e5cef4",
+    "submission/rollback.py": "332290e4adbf27c81737b6630382fcef4aadaf47c411e47b889dbf37196b918f",
+    "submission/stages.py": "b4842126949a923228783a9dfcc1b021f3dd9911b647bb2574827b29b5858c6d",
+    "submission/tests/test_submission.py": "4aaff5ea129f05e258e6b478e83d4852bf5a59b0f2ab2ac21da5532582274fe6",
+    "tests/test_submission_faults.py": "af7c7c1ce3605e1d63abc2b4530b1469d046a4a87978d854fcaa9de2d1728c1a"
+  },
+  "created_at": "2026-12-14T13:08:28.720704+00:00",
+  "passed": true,
+  "tickets_unchanged": true
+}

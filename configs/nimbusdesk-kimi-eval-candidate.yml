@@ -1,0 +1,30 @@
+model:
+  provider: moonshot
+  name: ${KIMI_MODEL}
+  base_url: ${KIMI_BASE_URL}
+  api_key_env: KIMI_API_KEY
+  parameters:
+    reasoning_effort: ${KIMI_REASONING_EFFORT}
+    max_tokens: 2000
+    timeout: 90
+agent:
+  system_prompt: prompts/nimbusdesk-candidate.md
+  tools: [search_knowledge, get_account, get_service_status, get_ticket, propose_ticket]
+rag:
+  embedding_provider: local
+  embedding_model: BAAI/bge-m3
+  api_key_env: null
+  base_url: http://embeddings:8080/v1
+  model_revision: 9a0624b896d81da7492a910ffa53731274b6cf3d
+  dimensions: 1024
+  top_k: 4
+  context_chars: 4000
+memory:
+  embedding_provider: local
+  embedding_model: BAAI/bge-m3
+  api_key_env: null
+  base_url: http://embeddings:8080/v1
+  model_revision: 9a0624b896d81da7492a910ffa53731274b6cf3d
+  dimensions: 1024
+  top_k: 4
+  context_chars: 3000

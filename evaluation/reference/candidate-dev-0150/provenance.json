@@ -1,0 +1,10 @@
+{
+  "source_archive": "candidate-dev-0150.tar.gz",
+  "archive_sha256": "19c1a44f21cf06a073413594e2c20c493770aa0d78e80171092498e5e4b81cc0",
+  "report_sha256": {
+    "summary.json": "dbf29ce48b2599f72f9b33d8d6214abb2a865d64f2514f29b48bf193ee97c04d",
+    "manifest.json": "b7f79ddcac13130c07467d8ea4d24b62335bc1daf569995798896ca96c561fc2",
+    "attempts.jsonl": "deb9e5d09b64f214c831ee41f10e112a3caa741b7f7e02e222b969d61cb16e3f"
+  },
+  "note": "Historical development evidence; not a formal 0.15.1 parallel comparison."
+}

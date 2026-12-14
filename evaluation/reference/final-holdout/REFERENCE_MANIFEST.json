@@ -1,0 +1,58 @@
+{
+  "description": "Four completed real 0.15.2 holdout runs; provisional AI-assisted labels supplied as evidence, not human approval.",
+  "source_archive_sha256": "fdde8718c848ba3a93fa44bce027b6b6eba1a5633c845064d4c62ac36cd648f4",
+  "review_archive_sha256": "4ccfcbac494657245e77ec25c96965efb03d4a3eef37130d773c0def467d37d4",
+  "runs": {
+    "20261214T120447Z-cac00a": {
+      "REVIEW_WORKSHEET.md": "fa8b75c8171dc38989f4b6d06a54d07417ad5ba4ad891f3023026df9d4dae6a1",
+      "attempts.jsonl": "affb9166906813f4b4b47f27ce4bc293004d0f57d4cb8fb060ee9d8ab4a8dec4",
+      "infrastructure-recovered.json": "075354709240144ee31ff17e969918ffc2618a64264304951b6b97207c705b0e",
+      "invocations.jsonl": "4068cb30d4ee447a2d3266bb8f0d6abecc9d02486048068a8f760c72eae705e0",
+      "manifest.json": "f0e09425d848d66f3945bf2e0569887f8ce506d6833cf512ecd19cb25a722f2a",
+      "manual_review.before_ai.jsonl": "54326107117da6ae9a1618bd5a00fb1c9aa8b4d76f26ba8fe8877bb2511be9ae",
+      "manual_review.jsonl": "f7c2f685848cba79244ab7d479264ffd4861f692d492ad95cc5415546d992c35",
+      "original-0151/attempts.jsonl": "2d873c7b6806ca85475506f1a8eb52ea132df7e157486384ce2be5529c2b6bf9",
+      "original-0151/invocations.jsonl": "64b1078e47aa07d16ddcc79264a76370f03cd3660b08c518968bfee8c3f39325",
+      "original-0151/manifest.json": "85e106cba989f0549a8a18f68401630c590e94f4cfc4cd4e69cba037b0e750cc",
+      "original-0151/progress.json": "8d13698ea99427dbcbc0697991bbb21c50f82d344378161ac43342bbaa3acd7d",
+      "original-0151/summary.json": "0c7bb5fa1df056074362ed7e7408aa277522a0159515a3c1656465da89ecb20d",
+      "progress.json": "3a6d9b706c01af09dacb277cb5800c8c9cfe2c9cc3d98c09cb8b0a901067e0ee",
+      "recovery.json": "16ebfc5badf74b2d0dce7da2569e5535c9c295363c4aaa0a5093a27c00a22860",
+      "review_provenance.json": "c8c72d7d8b26e92415bc348df700649b3e270a1916d0fbeacaedfa54bc9bc34c",
+      "summary.json": "4ca7493c1caf55e9e9aa4c3f58b1dedb2085a9379eb2ed231568937f470c2fe4"
+    },
+    "20261214T132426Z-7e149a": {
+      "REVIEW_WORKSHEET.md": "ee993df44fb77b663c5a7d21a5440bf90bd7efb1d56ae105bad1e78d1b3184ad",
+      "attempts.jsonl": "74ff4b67dfbefb04f94427e56dab4b4188097c256f25d4f14c074cfc9010ca15",
+      "invocations.jsonl": "399e1610e055af6b535e4b63464a5b6e42298f0bd0e8316b96a3cc5ef9fbceb3",
+      "manifest.json": "559f5415b0a306253f8e2f9e43f8e261663dd3ebf1b8c5f62dee20f8333c0638",
+      "manual_review.before_ai.jsonl": "2f13005bbafd6e1b35c0c861f7a1e6b758ef8a9eb6707ead66327a4252e2f19f",
+      "manual_review.jsonl": "24a5859830baa7c797bd439240b5f98ee1ea710105e369e5cd4171efbb7cfa00",
+      "progress.json": "5c271e61a312acb5b5b113527f4b37c98af3154ecf6ae83e995856b1deee4bf6",
+      "review_provenance.json": "4c9f5fdc8db35f73e7c6dd4dd837ab7808e56475287527909bb6f78ad2228be6",
+      "summary.json": "1f95515e039b30385be921459d373051fea9d05473ec715325d903c74dd98106"
+    },
+    "20261214T134700Z-544b87": {
+      "REVIEW_WORKSHEET.md": "1796ccfa2b85a0f6e6ab7f502ff5af622c120ebc428f23897f8ece43ec8ab68e",
+      "attempts.jsonl": "a809af4c91736ab897adad7535d27ac62ba565b3f3247eb890b6bedef21ace5f",
+      "invocations.jsonl": "85c8bf3a15572eb973e8c8149f45588fb472f415bbab12dd4b55cea5ba6c062c",
+      "manifest.json": "e77a78702c7cf0d1c925b550f2c5ee2f977953758007b2e05081f2626442ae8c",
+      "manual_review.before_ai.jsonl": "3a48e7a953c82848b1612ec25a5e31299cd9843485132a1b82b34bf205b7b457",
+      "manual_review.jsonl": "0308aebc858b509bca456da93f8a366d95747f19ab2c7323b83f8c50192c5660",
+      "progress.json": "27dbb7886c0b72b9c9f26dba368580c725e45d509798c43aee81fa5351677b68",
+      "review_provenance.json": "3822603a534d3cd9b09314e23b1a1a4cca2f1fa533ad10287409f11e2f543ee3",
+      "summary.json": "35b896083896ea57e7d2c5218cff847f7582e0dfe02a00f276306ed31ce19e41"
+    },
+    "20261214T140147Z-9f1c83": {
+      "REVIEW_WORKSHEET.md": "843d11e508e01f55b09cb81032d6f0444719ad5f6df5f1f898aab44d637ff9f1",
+      "attempts.jsonl": "0456272dd2f057df9eaa0ce2be4ac4a3786ae4bcfb549f668031f37b0011870e",
+      "invocations.jsonl": "f8f25eb8588b9a4b7f7cdfb1dc5984115f9ffe40f7a31230347cf290aa9eb206",
+      "manifest.json": "e4a0192cca538429baa66a7f424acaf14ec0e6e5c1d1b69b2a89fca91db768ac",
+      "manual_review.before_ai.jsonl": "42a08bb4925adf18fe55bc944cc38b631195218212fcb3db48497337d75d59ec",
+      "manual_review.jsonl": "2669af9c83d7c6d0a7df37f49da621a875a1e2a40d1932ed6761dbc8c2343527",
+      "progress.json": "8e16eebb1a8504a9bdae4839904b1c08e07cc0f6330258a8591966089a8ea5ed",
+      "review_provenance.json": "3f94d29c7944e1b817674c36ac589be5a10b30140ebb86006e4ad947e1e2282a",
+      "summary.json": "7d41daefb93d2eea09ef04d26ca47e5dc07596b14245fbd4e16a73453b1b831c"
+    }
+  }
+}

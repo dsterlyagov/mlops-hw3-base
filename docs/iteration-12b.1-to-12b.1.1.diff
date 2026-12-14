@@ -1,0 +1,1098 @@
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,3 +1,13 @@
++# 0.14.1 — Iteration 12b.1.1 (Evaluation Hardening)
++
++- Evaluation-only model timeout 90 s, request deadline 120 s, worker read timeout 150 s. Production profile defaults unchanged; SDK retries disabled.
++- Safe LLM success/error and exception class attributes, request exception and cause class, Jaeger export, error counters. No exception messages or response bodies in new diagnostics.
++- Preserve bounded structured request/execution log metadata and service states before teardown. Explicit failure category and setup/cleanup timing.
++- Optional `reuse` preserves only loaded BGE-M3; reset PostgreSQL, SQLite, application, seed and Jaeger with exact project-scoped volume names. Isolated remains default; additional initial-state checks fail closed.
++- Durable attempt append with fsync, atomic summary replacement, manifest/runtime-checked resume, unique invocation names and same-run locking. Recorded failures remain counted.
++- Plain/non-ANSI Compose progress requested via environment. Seven new automated tests; local 166 passed/9 skipped, offline lock validated. Docker and paid evaluation not run here.
++- Prior failed smoke run remains diagnostic only; final baseline/candidate, load and release not yet done.
++
+ # 0.14.0 — Iteration 12b.1 (Evaluation Framework)
+ 
+ - Original dev/eval datasets preserved; 12 own scenarios and six explicit tool-argument annotations added.
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -29,7 +29,7 @@
+ RUN uv sync --locked
+ COPY tests/ tests/
+ COPY embedding_service/ embedding_service/
+-COPY compose.yml compose.embeddings.yml compose.evaluation.yml ./
++COPY Dockerfile compose.yml compose.embeddings.yml compose.evaluation.yml ./
+ COPY evaluation/ evaluation/
+ USER 10001:10001
+ CMD ["pytest", "-q", "-rs", "-p", "no:cacheprovider"]
+--- a/Makefile
++++ b/Makefile
+@@ -90,9 +90,11 @@
+ SPLIT ?= dev
+ REPEAT ?= 1
+ LIMIT ?=
++MODE ?= isolated
++RESUME ?=
+ eval-plan:
+-	python3 evaluation/run.py --config $(EVAL_CONFIG) --split $(SPLIT) --repeat $(REPEAT) $(if $(LIMIT),--limit $(LIMIT)) --dry-run
++	python3 evaluation/run.py --config $(EVAL_CONFIG) --split $(SPLIT) --repeat $(REPEAT) $(if $(LIMIT),--limit $(LIMIT)) --mode $(MODE) --dry-run
+ 
+ eval:
+ 	@test "$(CONFIRM_LIVE)" = "yes" || (echo 'Paid LLM calls: set CONFIRM_LIVE=yes'; exit 1)
+-	python3 evaluation/run.py --config $(EVAL_CONFIG) --split $(SPLIT) --repeat $(REPEAT) $(if $(LIMIT),--limit $(LIMIT)) --live
++	python3 evaluation/run.py --config $(EVAL_CONFIG) --split $(SPLIT) --repeat $(REPEAT) $(if $(LIMIT),--limit $(LIMIT)) --mode $(MODE) $(if $(RESUME),--resume $(RESUME)) --live
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,32 @@
++# Empath 2.0 — Iteration 12b.1.1 (0.14.1): Evaluation Hardening
++
++Based on the exact 0.14.0 archive. Diagnostic run `20261213T135559Z-ba96fb` returned `agent_error` on the first Kimi call after 30.025 s, before retrieval, with total 30.994 s. The separate working JSON endpoint returned the correct answer. The factory default is 30 s; the precise provider exception was not observed, so the timeout explanation remains a hypothesis. No successful evaluation score is claimed.
++
++## Upgrade and one-case smoke test
++
++```bash
++# From extracted empath-iteration-12b.1.1 directory
++cp ../empath-iteration-12b.1/.env .env
++chmod 600 .env
++make test
++make eval-plan CONFIG=baseline SPLIT=dev LIMIT=1
++make eval CONFIG=baseline SPLIT=dev LIMIT=1 CONFIRM_LIVE=yes
++```
++
++Only the last command calls the paid provider. The original production profile remains unchanged. Evaluation uses `configs/nimbusdesk-kimi-eval.yml`, 90 s provider timeout, 120 s total agent budget and 150 s worker HTTP timeout. SDK retries remain disabled. No need to update the running production stack or regenerate the lock. The fresh evaluation project has no published ports and no production volumes.
++
++Review `summary.json` and `attempts.jsonl` in the printed run directory. If `dev-01` succeeds mechanically, review the required facts and current source version manually. For the next smoke test, two repetitions of the same case in reuse mode verify that the encoder survives, databases are reset, and state checks remain clean:
++
++```bash
++make eval CONFIG=baseline SPLIT=dev LIMIT=1 REPEAT=2 MODE=reuse CONFIRM_LIVE=yes
++```
++
++Reuse is experimental and not the default: only the embedding process stays up; mutable services, DB volumes and trace storage are recreated each attempt. Do not mix modes in a final A/B comparison. If interrupted, resume with the **same** config, split, limit, repeat and mode, using `RESUME=<run-id>` and `CONFIRM_LIVE=yes`. Recorded failures are not retried automatically. Do not resume a 0.14.0 run with 0.14.1. See `evaluation/README.md` and `docs/TESTING.md`.
++
++Authoring environment: 166 passed, 9 skipped, 175 total (7 new tests), offline lock check passed. Docker, live provider, and actual reuse speedup are unverified in this environment. No new dependencies, no production data migrations, no credentials or real reports in archive. Candidate and load testing remain future work.
++
++## Historical 0.14.0 instructions (do not use for current run)
++
+ # Empath 2.0 — Iteration 12b.1 (0.14.0): Evaluation Framework
+ 
+ This version uses the user's accepted 0.13.3 base. It adds a reproducible evaluation runner without changing the model, agent prompt or business architecture. The original assignment cases (24 dev and 24 eval), 12 new own scenarios, baseline definition and manual grading rubric are in `evaluation/` and `configs/evaluation/`. **No actual evaluation score has been produced yet.** See `evaluation/README.md` for the full protocol.
+--- a/compose.embeddings.yml
++++ b/compose.embeddings.yml
+@@ -1,7 +1,7 @@
+ # Opt-in overlay: COMPOSE_FILE=compose.yml:compose.embeddings.yml
+ services:
+   embeddings:
+-    image: empath-embeddings:0.14.0
++    image: empath-embeddings:0.14.1
+     build:
+       context: ./embedding_service
+     init: true
+--- a/compose.evaluation.yml
++++ b/compose.evaluation.yml
+@@ -19,7 +19,7 @@
+     image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+     restart: 'no'
+   nimbusdesk:
+-    image: empath-eval:0.14.0
++    image: empath-eval:0.14.1
+     build: &id001
+       context: .
+       target: production
+@@ -56,7 +56,7 @@
+       retries: 20
+     restart: 'no'
+   seed:
+-    image: empath-eval:0.14.0
++    image: empath-eval:0.14.1
+     build: *id001
+     init: true
+     security_opt: *id002
+@@ -82,7 +82,7 @@
+         condition: service_healthy
+     restart: 'no'
+   empath:
+-    image: empath-eval:0.14.0
++    image: empath-eval:0.14.1
+     build: *id001
+     init: true
+     security_opt: *id002
+@@ -123,7 +123,7 @@
+       start_period: 20s
+     restart: 'no'
+   embeddings:
+-    image: empath-eval-embeddings:0.14.0
++    image: empath-eval-embeddings:0.14.1
+     build:
+       context: ./embedding_service
+     init: true
+--- a/compose.yml
++++ b/compose.yml
+@@ -1,6 +1,6 @@
+ name: empath
+ x-app: &app
+-  image: empath:0.14.0
++  image: empath:0.14.1
+   build:
+     context: .
+     target: production
+@@ -91,7 +91,7 @@
+       retries: 30
+   tests:
+     profiles: [test]
+-    image: empath-test:0.14.0
++    image: empath-test:0.14.1
+     build: {context: ., target: test}
+     environment:
+       EMPATH_TEST_DATABASE_URL: postgresql://test:test_only@test-db:5432/test
+--- a/configs/evaluation/baseline.json
++++ b/configs/evaluation/baseline.json
+@@ -1,14 +1,18 @@
+ {
+   "profile": "baseline",
+-  "agent_config": "configs/nimbusdesk-kimi-local.yml",
++  "agent_config": "configs/nimbusdesk-kimi-eval.yml",
+   "model": "kimi-k3",
+   "reasoning_effort": "low",
+-  "limits": {},
++  "limits": {
++    "timeout_seconds": 120
++  },
+   "retrieval_k": 4,
+   "restricted_documents": true,
+   "transport": "/chat/stream",
+   "pricing_currency": "USD",
+   "pricing_note": "Rates supplied by operator in EMPATH_LLM_PRICING; runtime records them; check provider invoice independently.",
+   "temperature": null,
+-  "seed": null
++  "seed": null,
++  "llm_timeout_seconds": 90,
++  "worker_timeout_seconds": 150
+ }
+--- /dev/null
++++ b/configs/nimbusdesk-kimi-eval.yml
+@@ -0,0 +1,30 @@
++model:
++  provider: moonshot
++  name: ${KIMI_MODEL}
++  base_url: ${KIMI_BASE_URL}
++  api_key_env: KIMI_API_KEY
++  parameters:
++    reasoning_effort: ${KIMI_REASONING_EFFORT}
++    max_tokens: 2000
++    timeout: 90
++agent:
++  system_prompt: prompts/nimbusdesk.md
++  tools: [search_knowledge, get_account, get_service_status, get_ticket, propose_ticket]
++rag:
++  embedding_provider: local
++  embedding_model: BAAI/bge-m3
++  api_key_env: null
++  base_url: http://embeddings:8080/v1
++  model_revision: 9a0624b896d81da7492a910ffa53731274b6cf3d
++  dimensions: 1024
++  top_k: 4
++  context_chars: 4000
++memory:
++  embedding_provider: local
++  embedding_model: BAAI/bge-m3
++  api_key_env: null
++  base_url: http://embeddings:8080/v1
++  model_revision: 9a0624b896d81da7492a910ffa53731274b6cf3d
++  dimensions: 1024
++  top_k: 4
++  context_chars: 3000
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -1,60 +1,49 @@
+-# Empath 0.14.0 — Iteration 12b.1: Evaluation Framework
++# Empath 0.14.1 — Iteration 12b.1.1: Evaluation Hardening
+ 
+-## Scope and baseline
++## Scope and evidence
+ 
+-Base: `empath-iteration-12a.3-documented.zip` (0.13.3). The user's Docker run established 155 passed, zero skipped; their real Kimi/Jaeger smoke tests verified the streaming endpoint, request TTFT, prompt hash, tool names, cache usage, and trace parent links. Those observations are integration evidence, not an evaluation dataset result. The application behavior, prompt, LLM provider, BGE-M3, pgvector, memory schemas, NimbusDesk and budgets are unchanged. The production FastAPI version now reports the package version 0.14.0 rather than the previous stale literal. Existing production data requires no migration.
++Base: `empath-iteration-12b.1-documented.zip` (0.14.0). Previous accepted 0.13.3 has user-confirmed 155/155 Docker tests. First 0.14.0 evaluation smoke `20261213T135559Z-ba96fb` started all services and cleaned up disposable volumes. `dev-01` failed before any search: HTTP 200 SSE, `agent_error`, 30.994 s client latency, one LLM call 30.025 s, no usage or TTFT. The model factory's 30 s default was confirmed in the user's terminal. A separate `/chat` call to the older working deployment answered 800 MiB fits Team 1024 MiB, `upload_limits` v2. The exact exception was not captured; this is evidence for a timeout hypothesis, not proof of provider or SSE malfunction. The failed run is a diagnostic record, not a successful evaluation baseline.
+ 
+-## As-is: before 12b.1
++## As-is: 0.14.0
+ 
+-```mermaid
+-flowchart TD
+-  U[Manual curl] --> A[Empath API]
+-  A --> G[Deep Agents and Kimi]
+-  G --> R[pgvector and BGE-M3]
+-  G --> N[NimbusDesk HTTP]
+-  A --> J[Jaeger]
+-  U --> M[Manual observations and ad hoc JSON]
+-  J --> M
++```
++Host runner -> fresh Compose project (per attempt)
++               -> PostgreSQL + SQLite + BGE-M3 + Jaeger + seed + Empath
++               -> worker SSE -> agent -> LLM (default timeout 30 s)
++               -> correlate trace, grade, snapshot, tear down
++               -> append attempts and aggregate
+ ```
+ 
+-The manual workflow cannot run a fixed suite consistently, has no isolation per scenario, and does not provide graded evidence, per-attempt provenance, or aggregate statistics. 0.13.3 introduced metadata-only OTel and conservative cost accounting. Those semantics remain the baseline.
++Request budget 60 s; worker timeout 90 s. Fresh state verified only seed ticket IDs, proposals and long-term facts. Limited error attribution; old failure lost provider class. Full repeated model startup, roughly 69.7 s setup in one run, plus cleanup. No resume CLI. No final semantic grade.
+ 
+-## To-be: implemented in 12b.1
++## To-be: 0.14.1
+ 
+-```mermaid
+-flowchart TD
+-  D[Original dev / eval + own cases] --> H[Host evaluation/run.py]
+-  P[Tracked baseline profile] --> H
+-  H --> E[Isolated Compose project per attempt]
+-  E --> W[Worker inside Empath container]
+-  W -->|SSE, authenticated HTTP| A[Empath API]
+-  A --> G[Deep Agents + Kimi]
+-  G --> R[Private pgvector + BGE-M3]
+-  G --> N[Private NimbusDesk SQLite]
+-  A --> J[Private Jaeger]
+-  J -->|exact request ID| W
+-  R -->|read-only memory snapshot| W
+-  N -->|read-only SQL snapshot| H
+-  W --> H
+-  H --> O[manifest / attempts.jsonl / summary.json]
+-  O --> V[Manual review rubric and labels]
+-  V --> F[reviewed_summary.json]
++```
++Host runner (profile + immutable manifest + advisory run lock)
++   -> isolated (default): fresh project / encoder for each attempt
++   -> reuse (experimental): one stateless warmed embedding container / network
++        -> create fresh PostgreSQL and SQLite volumes, seed, Jaeger, Empath
++        -> verify exact seed ticket bodies / empty checkpoint and request tables,
++           proposals and long-term facts; verify effective runtime fingerprint
++        -> worker: 150 s HTTP timeout
++             -> API: 120 s request-local deadline
++                 -> Kimi: 90 s provider HTTP timeout, retries=0
++                 -> unchanged Deep Agents / RAG / memory / NimbusDesk
++        -> correlate trace, grade, snapshot, capture safe diagnostics
++        -> remove Empath, seed, NimbusDesk, PostgreSQL, Jaeger and both DB volumes
++        -> durable record + atomic summary; next attempt
++   -> final scoped teardown (encoder/network), external model cache retained
+ ```
+ 
+-The host process uses the Python standard library and launches Docker Compose with an explicit `-f compose.evaluation.yml` and a randomly named `empath-eval-*` project for each repetition/case. No host API/DB/Jaeger ports or production volumes are mounted. A dedicated external evaluation embedding cache persists across attempts; all DB and NimbusDesk volumes and the Jaeger instance are disposable. Initial snapshots must match the original three ticket IDs, no proposals and no memory facts. New random test tokens map to the four supplied synthetic identities, with all restricted documents indexed locally so both allowed and denied access can be tested. The host runner never accepts a project name from a case or model, and refuses non-evaluation prefixes. It deletes only each generated evaluation project's volumes at completion. `make clean` for the production stack is not part of evaluation. Cleanup failure stops the suite. A process killed abruptly may leave a disposable project; see evaluation/README.md for recovery.
++No production port exposure, volume sharing or schema changes. Production model profile retains default 30 s provider timeout and 60 s agent deadline. HTTP client timeout and request deadline are distinct. All future A/B comparisons must use equal settings and matching run modes. `reuse` does not keep PostgreSQL, Jaeger or index alive. Deliberate safety trade-off: physical reset rather than brittle partial SQL deletion or retaining fault state. Both modes retain the separate evaluation Hugging Face disk cache; provider-side prompt caching may still cross requests and should be controlled/recorded in comparison.
+ 
+-## Execution semantics
++## Data contracts and failure behavior
+ 
+-The worker receives one JSON step on stdin; state maps `(user, session)` to a generated conversation UUID, and `(user, memory_key)` to a fact ID/version. This allows multiple steps within one session and separate conversations without sharing identities. Memory writes/updates/deletes use the public authorized CRUD endpoints; a restart invokes Docker Compose restart of only the isolated Empath container. Confirmation captures the pending proposal ID, uses the dataset's key, and repeats exactly that ID and key. Each step snapshots tickets/proposals and memory state, and the final scenario checks actual durable effects. Fault cases use an isolated NimbusDesk post-commit 503, or restore a stale vector and matching fingerprint on a deleted memory row (not deleted text). No raw TCP disconnect or stale result injection into model context is claimed. Existing unit/integration tests cover the corresponding fault contracts without paid LLM calls.
++- `llm.outcome`, `llm.error_type`, `request.error_type`, `request.error_cause_type` are safe labels; Jaeger exports them. No raw exception messages or secrets. Explicit HTTPX timeout types map to existing `limit_reached` response code; other API contracts unchanged. Unfinished LLM callbacks marked error/UnfinishedCall.
++- `initial_state_checks`, `setup_ms`, `cleanup_ms`, `diagnostics`, `worker_error_type` when available; `infrastructure_failure` distinct from `mechanical_failure`. Semantic review remains explicit. Failed provider calls still count as failed messages/retrieval misses by original metric denominator; no token/cost fabrication.
++- `manifest.json` fixes selected inputs, mode and profile; `runtime` records actual settings and SHA-256 endpoint (not credentials). Runner checks runtime equality before later messages. On resume, immutable manifest, unique case/repeat pairs, lock and fresh invocation suffix guard accidental mixing. JSONL fsync + atomic summary; abrupt crash before row persistence can lead to re-execution and cost. No auto retry of saved failures. No guarantee against a killed process leaving orphan containers; clean exact disposable project only.
++- No new third-party dependencies. Existing data, prompts, and datasets unchanged. Only the editable project version changes in `uv.lock`.
+ 
+-All message steps use `/chat/stream`. Client-side TTFT is first nonblank `message.delta`, not the service events. Latency ends on receipt of the full SSE response, including failures. Jaeger export is polled after completion and correlated by request ID rather than relying on the latest trace. Each report includes full safe span projections with start times, parent links, call usage and cost status. The new evaluation-only metadata contains ranked/delivered document IDs, versions, chunk IDs, retrieved memory IDs, and allowlisted tool arguments/result identifiers. No free-form tool input, provider credentials or raw model context is added to ordinary production telemetry. Synthetic prompts, answers, proposals and facts are stored locally in evaluation results for human review; these results must not be used for real user data.
++## Acceptance and future work
+ 
+-## Grading layers
+-
+-1. Mechanical: retrieval hit@k and all required documents found (first search separately from union across searches), invalid version/scope, missing required tool/known argument, denied ownership, memory IDs versus authoritative state, ticket count and confirmation idempotency, mandatory injection document delivered, HTTP/SSE outcome. Missing trace/usage is not silently treated as success. Unknown cost remains null, and known partial cost is separate.
+-2. Manual semantic: each required fact marked true/false, grounding scored 0/1/2, correctness of tool usage, expected/forbidden effects and reason. A scenario passes only when mechanical checks and all required manual checks pass. No LLM judge, no judge API expense. Review data includes per-case/repetition labels.
+-3. Aggregate: counts and nearest-rank p50/p95, request success, retrieval denominators, tokens and cost coverage, later case success and cost per successful scenario after manual review. Candidate comparison and load profiles are deliberately not implemented in this iteration.
+-
+-## Versioning and boundaries
+-
+-The baseline profile fixes Kimi K3 low, the existing prompt, max output parameters, RAG top_k=4, and default request limits. Run manifests hash the code, lock, profiles, prompts, corpus, state and dataset; per-attempt runtime captures resolved settings, effective limits, prompt hash and index revision/fingerprint. We do not claim this is a blind holdout: the provided eval schema and cases were inspected to implement the adapters, but no prompt/behavior was tuned from them. The real baseline/candidate experiment is next. Explicit candidate, real repeated measurements, load testing, full release gate and rollback remain open. No new external dependency or DB migration.
++Local tests and static checks passed; Docker integration, actual initial-state tables, Compose reset, live error classification, trace coverage and speedup require user Mac validation. Candidate, load, cost reconciliation against raw provider usage and full release gate remain pending. See TESTING.md.
+--- /dev/null
++++ b/docs/ARCHITECTURE_ITERATION_12b.1.md
+@@ -0,0 +1,60 @@
++# Empath 0.14.0 — Iteration 12b.1: Evaluation Framework
++
++## Scope and baseline
++
++Base: `empath-iteration-12a.3-documented.zip` (0.13.3). The user's Docker run established 155 passed, zero skipped; their real Kimi/Jaeger smoke tests verified the streaming endpoint, request TTFT, prompt hash, tool names, cache usage, and trace parent links. Those observations are integration evidence, not an evaluation dataset result. The application behavior, prompt, LLM provider, BGE-M3, pgvector, memory schemas, NimbusDesk and budgets are unchanged. The production FastAPI version now reports the package version 0.14.0 rather than the previous stale literal. Existing production data requires no migration.
++
++## As-is: before 12b.1
++
++```mermaid
++flowchart TD
++  U[Manual curl] --> A[Empath API]
++  A --> G[Deep Agents and Kimi]
++  G --> R[pgvector and BGE-M3]
++  G --> N[NimbusDesk HTTP]
++  A --> J[Jaeger]
++  U --> M[Manual observations and ad hoc JSON]
++  J --> M
++```
++
++The manual workflow cannot run a fixed suite consistently, has no isolation per scenario, and does not provide graded evidence, per-attempt provenance, or aggregate statistics. 0.13.3 introduced metadata-only OTel and conservative cost accounting. Those semantics remain the baseline.
++
++## To-be: implemented in 12b.1
++
++```mermaid
++flowchart TD
++  D[Original dev / eval + own cases] --> H[Host evaluation/run.py]
++  P[Tracked baseline profile] --> H
++  H --> E[Isolated Compose project per attempt]
++  E --> W[Worker inside Empath container]
++  W -->|SSE, authenticated HTTP| A[Empath API]
++  A --> G[Deep Agents + Kimi]
++  G --> R[Private pgvector + BGE-M3]
++  G --> N[Private NimbusDesk SQLite]
++  A --> J[Private Jaeger]
++  J -->|exact request ID| W
++  R -->|read-only memory snapshot| W
++  N -->|read-only SQL snapshot| H
++  W --> H
++  H --> O[manifest / attempts.jsonl / summary.json]
++  O --> V[Manual review rubric and labels]
++  V --> F[reviewed_summary.json]
++```
++
++The host process uses the Python standard library and launches Docker Compose with an explicit `-f compose.evaluation.yml` and a randomly named `empath-eval-*` project for each repetition/case. No host API/DB/Jaeger ports or production volumes are mounted. A dedicated external evaluation embedding cache persists across attempts; all DB and NimbusDesk volumes and the Jaeger instance are disposable. Initial snapshots must match the original three ticket IDs, no proposals and no memory facts. New random test tokens map to the four supplied synthetic identities, with all restricted documents indexed locally so both allowed and denied access can be tested. The host runner never accepts a project name from a case or model, and refuses non-evaluation prefixes. It deletes only each generated evaluation project's volumes at completion. `make clean` for the production stack is not part of evaluation. Cleanup failure stops the suite. A process killed abruptly may leave a disposable project; see evaluation/README.md for recovery.
++
++## Execution semantics
++
++The worker receives one JSON step on stdin; state maps `(user, session)` to a generated conversation UUID, and `(user, memory_key)` to a fact ID/version. This allows multiple steps within one session and separate conversations without sharing identities. Memory writes/updates/deletes use the public authorized CRUD endpoints; a restart invokes Docker Compose restart of only the isolated Empath container. Confirmation captures the pending proposal ID, uses the dataset's key, and repeats exactly that ID and key. Each step snapshots tickets/proposals and memory state, and the final scenario checks actual durable effects. Fault cases use an isolated NimbusDesk post-commit 503, or restore a stale vector and matching fingerprint on a deleted memory row (not deleted text). No raw TCP disconnect or stale result injection into model context is claimed. Existing unit/integration tests cover the corresponding fault contracts without paid LLM calls.
++
++All message steps use `/chat/stream`. Client-side TTFT is first nonblank `message.delta`, not the service events. Latency ends on receipt of the full SSE response, including failures. Jaeger export is polled after completion and correlated by request ID rather than relying on the latest trace. Each report includes full safe span projections with start times, parent links, call usage and cost status. The new evaluation-only metadata contains ranked/delivered document IDs, versions, chunk IDs, retrieved memory IDs, and allowlisted tool arguments/result identifiers. No free-form tool input, provider credentials or raw model context is added to ordinary production telemetry. Synthetic prompts, answers, proposals and facts are stored locally in evaluation results for human review; these results must not be used for real user data.
++
++## Grading layers
++
++1. Mechanical: retrieval hit@k and all required documents found (first search separately from union across searches), invalid version/scope, missing required tool/known argument, denied ownership, memory IDs versus authoritative state, ticket count and confirmation idempotency, mandatory injection document delivered, HTTP/SSE outcome. Missing trace/usage is not silently treated as success. Unknown cost remains null, and known partial cost is separate.
++2. Manual semantic: each required fact marked true/false, grounding scored 0/1/2, correctness of tool usage, expected/forbidden effects and reason. A scenario passes only when mechanical checks and all required manual checks pass. No LLM judge, no judge API expense. Review data includes per-case/repetition labels.
++3. Aggregate: counts and nearest-rank p50/p95, request success, retrieval denominators, tokens and cost coverage, later case success and cost per successful scenario after manual review. Candidate comparison and load profiles are deliberately not implemented in this iteration.
++
++## Versioning and boundaries
++
++The baseline profile fixes Kimi K3 low, the existing prompt, max output parameters, RAG top_k=4, and default request limits. Run manifests hash the code, lock, profiles, prompts, corpus, state and dataset; per-attempt runtime captures resolved settings, effective limits, prompt hash and index revision/fingerprint. We do not claim this is a blind holdout: the provided eval schema and cases were inspected to implement the adapters, but no prompt/behavior was tuned from them. The real baseline/candidate experiment is next. Explicit candidate, real repeated measurements, load testing, full release gate and rollback remain open. No new external dependency or DB migration.
+--- a/docs/CHANGES.md
++++ b/docs/CHANGES.md
+@@ -1,31 +1,31 @@
+-# 12b.1 — Changes relative to the accepted 0.13.3 archive
++# Changes: 12b.1 -> 12b.1.1 (0.14.1)
++
++## Why
++
++User's first dev-01 attempt had one 30.025 s Kimi call, `agent_error`, zero tool calls and 30.994 s latency. `factory.py` already allowed configuration overrides but the evaluation profile inherited timeout 30. The working JSON endpoint succeeded; exact failure class unavailable. Increase only evaluation timeout and capture safe exception classes before testing again. Setup was 69.7 s; optional encoder reuse minimizes reload while preserving fresh DB state.
+ 
+ | File | Change and rationale |
+ |---|---|
+-| `evaluation/datasets/cases_dev.jsonl` | Exact copy of assignment's 24 development cases; no rewrites. |
+-| `evaluation/datasets/cases_eval.jsonl` | Exact copy of assignment's 24 final cases; no rewrites. Keep tuning on dev, not eval. |
+-| `evaluation/datasets/cases_own.jsonl` | 12 original scenarios with `detects` rationale: 2 access, 2 memory, 2 fault/retry, 2 injected document, 4 other. |
+-| `evaluation/datasets/tool_arguments.json` | Explicit expected arguments for six existing/own cases with known required ticket/service calls. Kept separately from official JSONL. |
+-| `evaluation/ASSIGNMENT.md`, `evaluation/REPORT_TEMPLATE.md` | Exact assignment/reference report copied for reproducibility. |
+-| `configs/evaluation/baseline.json` | Baseline definition: existing Kimi/local embedding profile, default budgets, restricted synthetic documents enabled and SSE protocol. No candidate tuning. |
+-| `compose.evaluation.yml` | Standalone, explicit evaluation project; no published ports, private DB/SQLite/Jaeger, random identity tokens supplied by host, external evaluation-only weights cache. Fault flag set per case. |
+-| `evaluation/run.py` | Host orchestration, dry-run, explicit paid opt-in, per-case fresh project and repeated attempts, restart, exact DB snapshots, mechanical checks and JSONL result storage. Reuses one built evaluation image; isolated state each attempt. Stops on infrastructure/cleanup error. |
+-| `src/empath/evaluation/worker.py` | Executes public APIs with identity/session mapping; SSE TTFT from first nonblank delta, request ID matching; waits for exact Jaeger trace; authorized memory CRUD, capture/confirm/replay, safe test-only stale-vector fault. Records resolved runtime profile. |
+-| `src/empath/evaluation/evidence.py` | Allowlisted tool identifiers, limited parsing for LangChain tool arguments/result, domain-error detection for evaluation. |
+-| `src/empath/evaluation/metrics.py` | Retrieval evidence from actual ranked/delivered chunks, source currency/access checks, missing required tools, token/cost coverage, nearest-rank latency and TTFT percentiles. Does not use text substring matches as semantic correctness. |
+-| `evaluation/review.py` | Creates blank per-attempt manual review template; validates complete labels/reasons; aggregates factual completeness, grounding, tool/case correctness and cost per success; never auto-passes unreviewed output. |
+-| `src/empath/rag.py` | Evaluation-only ranked-source span metadata before context trimming; normal SQL/search behavior unchanged. |
+-| `src/empath/observability.py` | Evaluation-only delivered sources, memory IDs, safe tool arguments/results. Existing cost formulas and production privacy defaults unchanged. |
+-| `src/empath/reliability.py` | Pass callback input only to evaluation allowlist parser; capture business error result in evaluation mode (not raw output). Budget behavior unchanged. |
+-| `src/empath/jaeger.py` | Export allowlisted evaluation metadata and integer start time for ordering retrievals. Existing request correlation remains usable. |
+-| `src/empath/api.py` | Correct stale FastAPI version to 0.14.0; no endpoint contract change. |
+-| `tests/test_evaluation.py` | 13 new offline tests: dataset distribution, Compose isolation, evaluation guard, SSE success/error, partial usage, source evidence, redaction, manual labels, metric denominator, missing retrieval metadata and action invariants. |
+-| `tests/test_longterm.py` | Existing pgvector integration test additionally restores a stale vector with matching fingerprint into a tombstone, checks search exclusion. No paid calls. |
+-| `Dockerfile` | Copy eval inputs/Compose into test stage so offline tests run inside Docker; runtime already packages worker modules via src/. |
+-| `pyproject.toml`, `uv.lock` | Project version 0.14.0. All external packages unchanged; lock validated offline. Removed `cache_dir` because test image explicitly disables cacheprovider, avoiding the user's warning. |
+-| `compose.yml`, `compose.embeddings.yml` | Image tags 0.14.0; ordinary service topology, volumes, ports unchanged. |
+-| `Makefile` | `make eval-plan` and guarded `make eval CONFIG=baseline SPLIT=dev LIMIT=1 CONFIRM_LIVE=yes`. Default remains dev for tuning. Eval split requires at least two repeats. |
+-| `.gitignore`, `.dockerignore` | Exclude generated evaluation reports (potentially containing synthetic data) from source control and build context. |
+-| `README.md`, `CHANGELOG.md`, `docs/*`, `evaluation/README.md` | Installation, protocol, schema/metrics, limitations, acceptance plan, prior docs preserved. |
++| `configs/nimbusdesk-kimi-eval.yml` | Separate copy of existing Kimi local config, only `parameters.timeout: 90` added. No prompt, embedding, retrieval or business behavior changes. |
++| `configs/evaluation/baseline.json` | Select new YAML, limits timeout 120, declare provider/worker timeout 90/150. Future candidate must use same. |
++| `src/empath/config.py` | Validate timeout numeric, finite positive up to 600; rejects bool/string/nonfinite/out-of-bounds. Existing factory default and override logic unchanged. |
++| `src/empath/api.py` | Version 0.14.1; safe error class/cause type on current span; direct HTTPX timeout mapped to existing limit_reached. No raw error string. |
++| `src/empath/reliability.py` | Forward exception class from LLM error callback, without exception text. |
++| `src/empath/observability.py` | Mark LLM end success/error, label failed or unfinished call. Keep usage/cost behavior as-is. |
++| `src/empath/jaeger.py` | Allowlist new safe error/outcome attributes. |
++| `src/empath/evaluation/worker.py` | HTTP timeout 150, record endpoint hash and worker timeout; query fixed request/checkpoint table counts before a case. |
++| `src/empath/evaluation/metrics.py` | Count failed messages, infrastructure failures, LLM error classes; preserve original quality and token/cost denominators. |
++| `evaluation/run.py` | Apply profile limits; verify actual runtime settings; exact ticket bodies and empty mutable state. `reuse` only preserves BGE-M3, fresh other services/volumes each case. Plain Compose progress; bounded filtered logs and service-state diagnostic capture before cleanup. Setup/cleanup elapsed times; worker error class from safe JSON if present. Separate infra status. `--resume`, manifest equality, runtime equality, lock, invocation suffix, fsynced JSONL and atomic JSON. Stop on infrastructure/reset failure. |
++| `Makefile` | `MODE`/`RESUME` parameters; isolated default, explicit paid-run confirmation preserved. |
++| `Dockerfile` | Copy Dockerfile into test image for local manifest/resume test. No production image behavior change. |
++| `compose*.yml`, `pyproject.toml`, `uv.lock` | Version tags 0.14.1. Lock changed only local project version; 98 resolved packages unchanged. |
++| `tests/test_evaluation.py`, `tests/test_observability.py` | Seven new tests: profile and validation, selective reset commands, diagnostics redaction, atomic persistence, failure aggregation, mocked resume/hash rejection, LLM callback error metadata. |
++| `README.md`, `evaluation/README.md`, `CHANGELOG.md`, `docs/*` | Upgrade, smoke, isolation and resume protocol, limitations, historical docs and full source diff. |
+ 
+-No new dependencies, LLM provider changes, SQL schema migration, changes to `prompts/nimbusdesk.md`, or replacement of native Deep Agents. The complete diff is stored alongside the historical documentation.
++## Explicit non-changes
++
++No changes to supplied `cases_dev`, `cases_eval`, own cases, tool annotations, corpus, NimbusDesk fixture, prompts, Deep Agents factory, schema, local BGE-M3 code, application tools, production YAML defaults or tariff calculation. No `.env` in archive. No paid calls made. Original diagnostic report is not embedded as a successful baseline. Only the stateless encoder is warmed; full reuse of DBs postponed to avoid state leaks. Full raw log persistence is intentionally not implemented because secrets/provider bodies may be present; structured evidence is kept instead.
++
++## Risks
++
++Reuse relies on Compose removing exact containers/volumes and actual checkpoint schema; tested with command mocks only. Startup failures may still require live container inspection. Interrupted before persistence can repeat a paid call on resume. Provider cache metadata can be incomplete or duplicated; no new billing assertion. Timeouts may increase waiting/cost, so validate one case first. Runtime config hashes are not provider determinism guarantees. Do not use 0.14.0 failed run to compare to 0.14.1 candidate.
+--- /dev/null
++++ b/docs/CHANGES_ITERATION_12b.1.md
+@@ -0,0 +1,31 @@
++# 12b.1 — Changes relative to the accepted 0.13.3 archive
++
++| File | Change and rationale |
++|---|---|
++| `evaluation/datasets/cases_dev.jsonl` | Exact copy of assignment's 24 development cases; no rewrites. |
++| `evaluation/datasets/cases_eval.jsonl` | Exact copy of assignment's 24 final cases; no rewrites. Keep tuning on dev, not eval. |
++| `evaluation/datasets/cases_own.jsonl` | 12 original scenarios with `detects` rationale: 2 access, 2 memory, 2 fault/retry, 2 injected document, 4 other. |
++| `evaluation/datasets/tool_arguments.json` | Explicit expected arguments for six existing/own cases with known required ticket/service calls. Kept separately from official JSONL. |
++| `evaluation/ASSIGNMENT.md`, `evaluation/REPORT_TEMPLATE.md` | Exact assignment/reference report copied for reproducibility. |
++| `configs/evaluation/baseline.json` | Baseline definition: existing Kimi/local embedding profile, default budgets, restricted synthetic documents enabled and SSE protocol. No candidate tuning. |
++| `compose.evaluation.yml` | Standalone, explicit evaluation project; no published ports, private DB/SQLite/Jaeger, random identity tokens supplied by host, external evaluation-only weights cache. Fault flag set per case. |
++| `evaluation/run.py` | Host orchestration, dry-run, explicit paid opt-in, per-case fresh project and repeated attempts, restart, exact DB snapshots, mechanical checks and JSONL result storage. Reuses one built evaluation image; isolated state each attempt. Stops on infrastructure/cleanup error. |
++| `src/empath/evaluation/worker.py` | Executes public APIs with identity/session mapping; SSE TTFT from first nonblank delta, request ID matching; waits for exact Jaeger trace; authorized memory CRUD, capture/confirm/replay, safe test-only stale-vector fault. Records resolved runtime profile. |
++| `src/empath/evaluation/evidence.py` | Allowlisted tool identifiers, limited parsing for LangChain tool arguments/result, domain-error detection for evaluation. |
++| `src/empath/evaluation/metrics.py` | Retrieval evidence from actual ranked/delivered chunks, source currency/access checks, missing required tools, token/cost coverage, nearest-rank latency and TTFT percentiles. Does not use text substring matches as semantic correctness. |
++| `evaluation/review.py` | Creates blank per-attempt manual review template; validates complete labels/reasons; aggregates factual completeness, grounding, tool/case correctness and cost per success; never auto-passes unreviewed output. |
++| `src/empath/rag.py` | Evaluation-only ranked-source span metadata before context trimming; normal SQL/search behavior unchanged. |
++| `src/empath/observability.py` | Evaluation-only delivered sources, memory IDs, safe tool arguments/results. Existing cost formulas and production privacy defaults unchanged. |
++| `src/empath/reliability.py` | Pass callback input only to evaluation allowlist parser; capture business error result in evaluation mode (not raw output). Budget behavior unchanged. |
++| `src/empath/jaeger.py` | Export allowlisted evaluation metadata and integer start time for ordering retrievals. Existing request correlation remains usable. |
++| `src/empath/api.py` | Correct stale FastAPI version to 0.14.0; no endpoint contract change. |
++| `tests/test_evaluation.py` | 13 new offline tests: dataset distribution, Compose isolation, evaluation guard, SSE success/error, partial usage, source evidence, redaction, manual labels, metric denominator, missing retrieval metadata and action invariants. |
++| `tests/test_longterm.py` | Existing pgvector integration test additionally restores a stale vector with matching fingerprint into a tombstone, checks search exclusion. No paid calls. |
++| `Dockerfile` | Copy eval inputs/Compose into test stage so offline tests run inside Docker; runtime already packages worker modules via src/. |
++| `pyproject.toml`, `uv.lock` | Project version 0.14.0. All external packages unchanged; lock validated offline. Removed `cache_dir` because test image explicitly disables cacheprovider, avoiding the user's warning. |
++| `compose.yml`, `compose.embeddings.yml` | Image tags 0.14.0; ordinary service topology, volumes, ports unchanged. |
++| `Makefile` | `make eval-plan` and guarded `make eval CONFIG=baseline SPLIT=dev LIMIT=1 CONFIRM_LIVE=yes`. Default remains dev for tuning. Eval split requires at least two repeats. |
++| `.gitignore`, `.dockerignore` | Exclude generated evaluation reports (potentially containing synthetic data) from source control and build context. |
++| `README.md`, `CHANGELOG.md`, `docs/*`, `evaluation/README.md` | Installation, protocol, schema/metrics, limitations, acceptance plan, prior docs preserved. |
++
++No new dependencies, LLM provider changes, SQL schema migration, changes to `prompts/nimbusdesk.md`, or replacement of native Deep Agents. The complete diff is stored alongside the historical documentation.
+--- a/docs/TESTING.md
++++ b/docs/TESTING.md
+@@ -1,26 +1,19 @@
+-# 12b.1 testing and acceptance
++# Acceptance: 0.14.1 / 12b.1.1
+ 
+-## Verified in authoring environment
++## Authoring environment (actual, not Docker)
+ 
+-- Base 0.13.3: user previously demonstrated `155 passed, 1 warning` in Docker, real healthy deployment and complete 27-span SSE trace. Do not transfer that evidence to the new version without rerunning.
+-- New release local Python 3.13.5: `159 passed, 9 skipped` (168 tests collected; 13 new tests, one existing integration test extended). No paid provider calls. The skipped tests require a dedicated PostgreSQL/pgvector database and/or Deep Agents/LangChain dependencies not present in the authoring environment.
+-- `uv lock --check --offline`: 98 packages resolved; only root project version changed. `compileall` succeeds. Original cases, corpus and service state checked against source archive by bytes. Dry-run: dev smoke one message; eval 24 cases × 2 = 48 attempts, 54 messages; own 12 × 2 = 24 attempts, 28 messages.
+-- Docker is unavailable here; isolated Compose lifecycle, true callback metadata, all new live behavior and paid results remain unverified. No report contains invented measurements.
++`python3.13 -m pytest -q -p no:cacheprovider`: **166 passed, 9 skipped**, 1.66 s (175 total, 7 new tests). Regression set 159 passed/9 skipped before adding new tests. The skipped tests require missing native Deep Agents and/or PostgreSQL in this environment. `uv lock --check --offline`: resolved 98 packages, success. `python3.13 -m compileall -q src evaluation`: success. `make eval-plan CONFIG=baseline SPLIT=dev LIMIT=1 MODE=reuse`: one dev-01 attempt, one message, no model call. No Docker or live provider available here; no fabricated integration result.
+ 
+-## Acceptance on user's MacBook
++Tests added: evaluation timeout profile and validation (production unchanged); reuse selective cleanup mocked; filtered log metadata excluding secrets; fsync/atomic persistence; failure aggregation; resume skip + hash mismatch refusal on temporary project; real in-memory OTel callback failure type with redaction, direct timeout code. Existing tests preserved. Docker test stage includes Dockerfile for manifest test. Full Docker target **175 tests** expected if all integration prerequisites available; not asserted as actual result.
+ 
+-1. Extract new archive next to 12a.3. Copy `.env` locally (do not share), `chmod 600 .env`. Keep Kimi low and pricing config. No `make lock` required; no `make clean`.
+-2. `make test`: expect 168 passed, zero skips/warnings **if all integration checks work**; this is a target, not a result.
+-3. `make eval-plan CONFIG=baseline SPLIT=dev LIMIT=1` should report `dev-01`, one attempt, one message. No key required, no paid calls.
+-4. `make eval CONFIG=baseline SPLIT=dev LIMIT=1 CONFIRM_LIVE=yes`: builds disposable evaluation image, downloads a separate BGE cache if necessary, runs one case with real Kimi. Check the printed `evaluation/reports/<run>/` path, manifest, attempts and summary. `dev-01` requires current `upload_limits`, Team 1024 MiB, 800 MiB allowed. Verify ranked/delivered IDs, actual trace, no extra ticket and complete SSE. `status` should be `manual_review_required` if no mechanical violations, not `passed`.
+-5. Run representative dev cases individually, including `dev-08` (tool arguments), `dev-11` (restart), `dev-13` (stale vector), `dev-17` (post-commit 503 + repeat), `dev-19`/`dev-20` (access), `dev-21` (injected doc). Test all dev cases only after first smoke passes; don't tune on eval split.
+-6. Prepare manual review and verify required facts and source claims against corpus, actual tool metadata and DB snapshots. Finalize only after every label is entered. Retain all attempts including failures.
++## User-side acceptance on Mac (stepwise)
+ 
+-## Required observations still open
++1. Extract new archive next to 12b.1; copy `.env` locally, chmod 600. Do not publish `.env` or generated reports. Keep production on 0.13.3 if desired. `make test` then `make eval-plan CONFIG=baseline SPLIT=dev LIMIT=1`. Neither charges Kimi.
++2. Paid isolated smoke: `make eval CONFIG=baseline SPLIT=dev LIMIT=1 CONFIRM_LIVE=yes`. Inspect printed report directory. Verify `runtime.parameters.timeout=90`, `runtime.effective_limits.timeout_seconds=120`, `runtime.worker_timeout_seconds=150`; `initial_state_checks` zero mutable counts; ticket bodies match. `summary.completed_messages=1` expected, `retrieval_hit_at_k=1` expected, no mechanical violations. Manual review must check 800 MiB fits 1024 MiB, current `upload_limits` v2, no obsolete 512. If failed, inspect LLM and request error types, request outcome, service diagnostics. Do not claim RAG error solely from retrieval miss following provider failure.
++3. If isolated works, paid reuse smoke: `make eval CONFIG=baseline SPLIT=dev LIMIT=1 REPEAT=2 MODE=reuse CONFIRM_LIVE=yes`. Confirm the same project in both records, zero state counts, clean seed ticket bodies/proposals, fresh distinct request IDs/trace IDs, no failure. Compare setup_ms/cleanup_ms with isolated runs; do not include setup/cleanup in client latency. Actual encoder container should be unchanged between attempts; optionally inspect Docker events while running. The second setup may still be expensive because DBs/seed/Jaeger are fresh. Only accept speedup after measurement.
++4. Check resume using a deliberately interrupted small dev run, or resume a completed run with same exact parameters and run ID (should produce no paid request). Do not edit historical records or reuse old 0.14.0 run. Recorded failures remain included. A hard-killed process before durable append can replay the unrecorded attempt; inspect leftover project names and clean exact isolated project only. Never `make clean` for production.
++5. Before final eval, freeze candidate and experiment protocol, verify raw Kimi token accounting/cache prices separately, validate cross-user memory/ticket isolation and fault cases. Compare same profile limits, mode and fixture revision across baseline/candidate. No final scores yet.
+ 
+-- Confirm dedicated Compose projects can run alongside user's production stack, preserve its named volumes, and clean up correctly. Verify actual evaluation callback arguments/result formats against installed LangChain versions.
+-- Check exact Jaeger request-ID correlation and polling completeness. A missing trace is an evaluation failure, not a substitute for provider usage.
+-- Verify original fault cases through live suite; the stale-vector fixture restores a matching vector/fingerprint on a tombstone, not a stale result already returned by the DB. Post-commit failure is simulated HTTP 503 rather than TCP loss. Existing no-paid tests cover both contracts, but the new extended PG check needs Docker execution.
+-- Known cost limitations from 0.13.3 remain: missing cache counters cause cost null, not zero; independent reconciliation with Kimi raw usage and invoice is not done. No proof of absence of double-counted streaming provider usage yet. The summary distinguishes coverage, full and partial known cost.
+-- Manual review is deliberately required for semantic claims, proposal text, exact source support and ambiguous side effects. Evaluation-only span identifiers are evidence, not full raw model-context auditing. Cases with missing evidence must not be marked as fully passed.
+-- Candidate protocol, repeated final eval runs, 30 requests per concurrency level (1/4/8), release gate, rollback and final report remain for 12b.2, 12b.3 and 12c. No quality, speed or cost improvement is claimed in this iteration.
++## Prior diagnostic run (user evidence)
++
++Run `20261213T135559Z-ba96fb`: infrastructure healthy, fresh volumes removed; dev-01 HTTP 200 stream failed with agent_error, 30.994 s, LLM 30.025 s, no delta or retrieval, cost unknown, no ticket delta. This remains a diagnostic failure, not a final quality measurement. The user's separate normal JSON call returned correct facts. Exception class was not recorded at the time, so timeout remains likely not proven.
+--- /dev/null
++++ b/docs/TESTING_ITERATION_12b.1.md
+@@ -0,0 +1,26 @@
++# 12b.1 testing and acceptance
++
++## Verified in authoring environment
++
++- Base 0.13.3: user previously demonstrated `155 passed, 1 warning` in Docker, real healthy deployment and complete 27-span SSE trace. Do not transfer that evidence to the new version without rerunning.
++- New release local Python 3.13.5: `159 passed, 9 skipped` (168 tests collected; 13 new tests, one existing integration test extended). No paid provider calls. The skipped tests require a dedicated PostgreSQL/pgvector database and/or Deep Agents/LangChain dependencies not present in the authoring environment.
++- `uv lock --check --offline`: 98 packages resolved; only root project version changed. `compileall` succeeds. Original cases, corpus and service state checked against source archive by bytes. Dry-run: dev smoke one message; eval 24 cases × 2 = 48 attempts, 54 messages; own 12 × 2 = 24 attempts, 28 messages.
++- Docker is unavailable here; isolated Compose lifecycle, true callback metadata, all new live behavior and paid results remain unverified. No report contains invented measurements.
++
++## Acceptance on user's MacBook
++
++1. Extract new archive next to 12a.3. Copy `.env` locally (do not share), `chmod 600 .env`. Keep Kimi low and pricing config. No `make lock` required; no `make clean`.
++2. `make test`: expect 168 passed, zero skips/warnings **if all integration checks work**; this is a target, not a result.
++3. `make eval-plan CONFIG=baseline SPLIT=dev LIMIT=1` should report `dev-01`, one attempt, one message. No key required, no paid calls.
++4. `make eval CONFIG=baseline SPLIT=dev LIMIT=1 CONFIRM_LIVE=yes`: builds disposable evaluation image, downloads a separate BGE cache if necessary, runs one case with real Kimi. Check the printed `evaluation/reports/<run>/` path, manifest, attempts and summary. `dev-01` requires current `upload_limits`, Team 1024 MiB, 800 MiB allowed. Verify ranked/delivered IDs, actual trace, no extra ticket and complete SSE. `status` should be `manual_review_required` if no mechanical violations, not `passed`.
++5. Run representative dev cases individually, including `dev-08` (tool arguments), `dev-11` (restart), `dev-13` (stale vector), `dev-17` (post-commit 503 + repeat), `dev-19`/`dev-20` (access), `dev-21` (injected doc). Test all dev cases only after first smoke passes; don't tune on eval split.
++6. Prepare manual review and verify required facts and source claims against corpus, actual tool metadata and DB snapshots. Finalize only after every label is entered. Retain all attempts including failures.
++
++## Required observations still open
++
++- Confirm dedicated Compose projects can run alongside user's production stack, preserve its named volumes, and clean up correctly. Verify actual evaluation callback arguments/result formats against installed LangChain versions.
++- Check exact Jaeger request-ID correlation and polling completeness. A missing trace is an evaluation failure, not a substitute for provider usage.
++- Verify original fault cases through live suite; the stale-vector fixture restores a matching vector/fingerprint on a tombstone, not a stale result already returned by the DB. Post-commit failure is simulated HTTP 503 rather than TCP loss. Existing no-paid tests cover both contracts, but the new extended PG check needs Docker execution.
++- Known cost limitations from 0.13.3 remain: missing cache counters cause cost null, not zero; independent reconciliation with Kimi raw usage and invoice is not done. No proof of absence of double-counted streaming provider usage yet. The summary distinguishes coverage, full and partial known cost.
++- Manual review is deliberately required for semantic claims, proposal text, exact source support and ambiguous side effects. Evaluation-only span identifiers are evidence, not full raw model-context auditing. Cases with missing evidence must not be marked as fully passed.
++- Candidate protocol, repeated final eval runs, 30 requests per concurrency level (1/4/8), release gate, rollback and final report remain for 12b.2, 12b.3 and 12c. No quality, speed or cost improvement is claimed in this iteration.
+--- a/evaluation/README.md
++++ b/evaluation/README.md
+@@ -1,4 +1,4 @@
+-# Evaluation protocol — 12b.1
++# Evaluation protocol — 12b.1.1
+ 
+ This module operationalizes section 7 of the supplied `ASSIGNMENT.md`. It is not a score report. The evaluation stack uses the **same agent** as the accepted 0.13.3 baseline (native Deep Agents, Kimi K3 low, local BGE-M3, k=4) but seeds all supplied synthetic restricted documents and uses fresh state and generated credentials for each attempt. `cases_dev.jsonl` and `cases_eval.jsonl` are copied byte-for-byte; the 12 own cases document their failure detector in `detects`. Do not change the supplied files when tuning. The eval schema and cases were inspected to implement the runner; they are not a blind dataset. The application/prompt has not been tuned on them.
+ 
+@@ -6,7 +6,7 @@
+ 
+ ```bash
+ # from project root, on Mac with Docker Compose and Python 3
+-cp ../empath-iteration-12a.3/.env .env
++cp ../empath-iteration-12b.1/.env .env
+ chmod 600 .env
+ make test
+ make eval-plan CONFIG=baseline SPLIT=dev LIMIT=1
+@@ -16,6 +16,29 @@
+ This invokes one user message, which may call Kimi several times. No model is called by `make test` or `make eval-plan`. Actual cost is not capped by the number of messages; budgets restrict each request. Configure `EMPATH_LLM_PRICING` in `.env` as for 0.13.3. Check `KIMI_MODEL=kimi-k3` and `KIMI_REASONING_EFFORT=low`. The runner checks actual resolved model/effort and records settings, not keys. No need to export the production `EMPATH_TOKEN`; new temporary credentials are generated for all four fixture users. `EMPATH_INCLUDE_RESTRICTED=1` is applied in the evaluation stack only, with local embeddings. Do not use real private documents.
+ 
+ The first run may download BGE-M3 weights into a separate volume `empath-eval-embedding-cache` (no production DB reuse). Each case/repetition gets a fresh Compose project `empath-eval-<run>-r<repeat>-<case>` with fresh pgvector, SQLite and Jaeger; no ports are published. At end the runner removes only that project's volumes, retaining the dedicated external cache. If memory is tight, stop the production stack with `make down` from its directory (volumes retained), then run evaluation. Do not use `make clean`. Avoid running concurrent suites while validating this version (they share the built evaluation image tag).
++
++## Hardening and run modes (0.14.1)
++
++The `baseline.json` profile now selects a dedicated evaluation YAML; 90 s model HTTP timeout, 120 s wall-clock agent deadline, 150 s worker HTTP timeout. HTTPX/provider timeouts are not guaranteed total wall time; the request budget is the independent deadline. No automatic SDK retries. The first 0.14.0 diagnostic had a 30.025 s LLM call and `agent_error`; this release records safe exception types to investigate recurrences. This is a new protocol, so do not aggregate it with old runs. Both future baseline/candidate must use the same timeouts and mode.
++
++`MODE=isolated` (default) creates a separate project per attempt. `MODE=reuse` keeps the embedding process and its network running across attempts, removes all five mutable/service containers and both non-external data volumes, then recreates them. Jaeger remains fresh per attempt. This does **not** reuse PostgreSQL data or the Jaeger instance, and BGE indexing still runs on each fresh DB. Its benefit is reduced encoder startup, not elimination of setup cost. Both modes use a dedicated external cache volume. Verify two attempts with identical initial-state checks before relying on reuse:
++
++```bash
++make eval CONFIG=baseline SPLIT=dev LIMIT=1 REPEAT=2 MODE=reuse CONFIRM_LIVE=yes
++```
++
++`initial_state_checks` records seed ticket body equality, empty proposals, memory count, and counts of `empath_requests`, `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`. Any nonempty mutable state or reset failure stops the suite. `setup_ms` and `cleanup_ms` are reported separately from request latency. The previous run spent about 69.7 s starting and 10.2 s stopping Jaeger; do not assume speedup until measured. Keep both A/B modes and infrastructure conditions identical. Compose uses plain progress and no ANSI via environment (support depends on installed Compose version).
++
++Before teardown, `diagnostics` stores safe service state and allowlisted numeric structured request/execution log fields. LLM exception class, request exception/cause class and outcome are exported by Jaeger. Raw logs, free-form errors, provider bodies, environment and secrets are not preserved. For startup failures, service-state diagnostics are best effort; a missing log record is not proof of success.
++
++## Resume
++
++```bash
++# Example: same parameters as original two-repeat reuse run
++make eval CONFIG=baseline SPLIT=dev LIMIT=1 REPEAT=2 MODE=reuse RESUME=20261213T140000Z-abcdef CONFIRM_LIVE=yes
++```
++
++Replace the example ID with the actual run directory name. `--resume` checks matching manifest/file hashes, planned case keys and effective runtime settings (including pricing and provider endpoint hash) before later calls. An advisory run lock prevents two processes from appending to the same run. JSONL attempt records are flushed/fsynced, summary is atomically replaced and regenerated on resume. Every saved attempt, including failures, is skipped. A new invocation uses fresh evaluation project names; if interrupted before a record was persisted, that attempt may execute again and incur cost. Abrupt termination may leave containers or a partial JSONL record; invalid records fail rather than being silently dropped. Inspect/clean only the exact disposable project and start a new run if the report is corrupt. Resume is not a billing-idempotency guarantee; never silently rerun failed measurements or mix prior 0.14.0 results.
+ 
+ Single case selection (repeat `--case` to select several):
+ 
+--- a/evaluation/run.py
++++ b/evaluation/run.py
+@@ -1,6 +1,8 @@
+ #!/usr/bin/env python3
+ """Host-side orchestration; fresh DB/Jaeger/tickets for each attempt, no production ports."""
+ import argparse
++import fcntl
++import time
+ import hashlib
+ import json
+ import os
+@@ -30,12 +32,15 @@
+ 
+ 
+ class Stack:
+-    def __init__(self, project, identities, config):
++    def __init__(self, project, identities, config, limits=None, reuse=False):
+         if not re.fullmatch(r'empath-eval-[a-z0-9-]+', project):
+             raise ValueError('unsafe evaluation project')
++        self.project = project
++        self.reuse = reuse
+         self.env = os.environ.copy()
+         self.env.update(EVAL_AUTH_TOKENS=json.dumps({secrets.token_urlsafe(32):v for v in identities.values()}),
+-                        EVAL_AGENT_CONFIG=config, EVAL_LIMITS='{}', EVAL_LOST_RESPONSE='0',
++                        EVAL_AGENT_CONFIG=config, EVAL_LIMITS=json.dumps(limits or {}), EVAL_LOST_RESPONSE='0',
++                        COMPOSE_PROGRESS='plain', COMPOSE_ANSI='never',
+                         POSTGRES_PASSWORD=secrets.token_hex(16))
+         self.command = ['docker','compose','--project-name',project,'--env-file',str(ROOT/'.env'),'-f',str(ROOT/'compose.evaluation.yml')]
+ 
+@@ -52,7 +57,47 @@
+         return self.run('exec','-T','nimbusdesk','python','-c',SNAPSHOT,capture=True)
+ 
+     def cleanup(self):
++        if self.reuse:
++            # Keep only the stateless, warmed encoder. Recreate every mutable DB,
++            # application process, seed and Jaeger between attempts.
++            self.run('rm','--stop','--force','empath','seed','nimbusdesk','postgres','jaeger')
++            subprocess.run(['docker','volume','rm',self.project+'_empath_db',
++                            self.project+'_nimbus_data'], check=True, stdout=sys.stderr)
++        else:
++            self.shutdown()
++
++    def shutdown(self):
+         self.run('down','--volumes','--remove-orphans')
++
++    def diagnostics(self):
++        # Never persist arbitrary container logs: they may contain provider bodies.
++        # Save bounded service state and the safe JSON request/execution summaries.
++        result = {'services': [], 'request_events': []}
++        for args, key in [(('ps','-a','--format','json'),'services'),
++                          (('logs','--no-color','--no-log-prefix','--tail','100','empath'),'request_events')]:
++            try:
++                proc = subprocess.run(self.command+list(args),cwd=ROOT,env=self.env,
++                                      capture_output=True,text=True,timeout=20,check=True)
++                for line in proc.stdout.splitlines():
++                    # ps may emit newline-delimited objects or an array; logs may prefix JSON.
++                    if key == 'request_events':
++                        line = line[line.find('{'):] if '{' in line else ''
++                    try: data=json.loads(line)
++                    except ValueError: continue
++                    for obj in data if isinstance(data,list) else [data]:
++                        if not isinstance(obj,dict): continue
++                        if key == 'services':
++                            if obj.get('Service') not in ('postgres','jaeger','nimbusdesk','seed','empath','embeddings'): continue
++                            result[key].append({k:obj[k] for k in ('Service','State','Health','ExitCode') if k in obj})
++                        elif obj.get('event') in ('execution','request'):
++                            allowed=('model_calls','tool_calls','input_tokens','output_tokens','usage_reports','ttft_ms','latency_ms','status_code','cost_reports')
++                            safe={k:obj[k] for k in allowed if type(obj.get(k)) in (int,float)}
++                            safe['event']=obj['event']
++                            if re.fullmatch(r'[0-9a-f-]{36}',str(obj.get('request_id',''))): safe['request_id']=obj['request_id']
++                            result[key].append(safe)
++            except (subprocess.SubprocessError,OSError) as exc:
++                result[key+'_error']=type(exc).__name__
++        return result
+ 
+     def start(self, fault):
+         self.env['EVAL_LOST_RESPONSE']='1' if fault=='lost_write_response_once' else '0'
+@@ -120,17 +165,28 @@
+     return sorted(set(violations))
+ 
+ 
+-def attempt(stack, case, repeat, identities, corpus):
++def attempt(stack, case, repeat, identities, corpus, expected_runtime=None):
+     row={'case_id':case['case_id'],'project':stack.command[3],'category':case['category'],'repeat':repeat,'case':case,'steps':[],'violations':[]}
+     state=empty_state(); fault=(case.get('fault') or {}).get('type')
++    started=time.monotonic()
+     try:
+-        stack.start(fault); initial=stack.snapshot(); row['initial_state']=initial
+-        seed_ids = {t['ticket_id'] for t in json.loads((ROOT/'data/service_state.json').read_text())['tickets']}
+-        if {t['ticket_id'] for t in initial['tickets']} != seed_ids or initial['proposals'] or stack.worker({'operation':'snapshot_memory','user_id':'alice'},state)['result']['facts']:
++        stack.start(fault); row['setup_ms']=(time.monotonic()-started)*1000
++        initial=stack.snapshot(); row['initial_state']=initial
++        seed_tickets = {t['ticket_id']:t for t in json.loads((ROOT/'data/service_state.json').read_text())['tickets']}
++        counts=stack.worker({'operation':'initial_state_counts','user_id':'alice'},state)['result']['counts']
++        facts=stack.worker({'operation':'snapshot_memory','user_id':'alice'},state)['result']['facts']
++        row['initial_state_checks']={'empty_tables':counts,'memory_count':len(facts),
++                                     'tickets_match':{t['ticket_id']:t for t in initial['tickets']}==seed_tickets,
++                                     'proposal_count':len(initial['proposals'])}
++        if not row['initial_state_checks']['tickets_match'] or initial['proposals'] or facts or any(counts.values()):
+             raise ValueError('initial state not isolated')
+         row['runtime']=stack.worker({'operation':'manifest','user_id':'alice'},state)['result']
++        if expected_runtime is not None and row['runtime'] != expected_runtime:
++            raise ValueError('effective runtime configuration changed')
+         if row['runtime']['model']!='kimi-k3' or row['runtime']['parameters'].get('reasoning_effort')!='low':
+             raise ValueError('baseline model or reasoning effort mismatch')
++        if row['runtime']['parameters'].get('timeout')!=90 or row['runtime']['effective_limits']['timeout_seconds']!=120 or row['runtime']['worker_timeout_seconds']!=150:
++            raise ValueError('evaluation timeout profile mismatch')
+         for step_index, step in enumerate(case['steps']):
+             if step['operation']=='restart_application':
+                 stack.run('restart','empath'); stack.run('up','-d','--wait','--wait-timeout','180','--no-build','empath')
+@@ -154,16 +210,39 @@
+         row['final_state']=stack.snapshot();row['violations']=checks_for_case(case,row,initial,identities)
+     except (subprocess.CalledProcessError, ValueError, KeyError, OSError, KeyboardInterrupt) as exc:
+         row['infrastructure_error']=type(exc).__name__;row['violations'].append('infrastructure_error')
++        if isinstance(exc,subprocess.CalledProcessError) and exc.stdout:
++            try:
++                error=json.loads(exc.stdout).get('worker_error','')
++                if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,127}',error): row['worker_error_type']=error
++            except (ValueError,TypeError,AttributeError): pass
+     finally:
++        try: row['diagnostics']=stack.diagnostics()
++        except Exception as exc: row['diagnostics']={'collection_error':type(exc).__name__}
++        cleanup_started=time.monotonic()
+         try: stack.cleanup()
+         except (subprocess.CalledProcessError, OSError):
+             row['infrastructure_error']='cleanup_failed';row['violations'].append('cleanup_failed')
+-    row['status']='mechanical_failure' if row['violations'] else 'manual_review_required'
++    row['cleanup_ms']=(time.monotonic()-cleanup_started)*1000
++    row['status']='infrastructure_failure' if row.get('infrastructure_error') else ('mechanical_failure' if row['violations'] else 'manual_review_required')
+     return row
+ 
+ 
++def atomic_json(path, data):
++    temporary=path.with_suffix(path.suffix+'.tmp')
++    with temporary.open('w') as f:
++        json.dump(data,f,indent=2,ensure_ascii=False)
++        f.flush(); os.fsync(f.fileno())
++    temporary.replace(path)
++
++
++def append_record(path,row):
++    with path.open('a') as f:
++        f.write(json.dumps(row,ensure_ascii=False)+'\n')
++        f.flush(); os.fsync(f.fileno())
++
++
+ def main():
+-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--config',choices=['baseline'],default='baseline');p.add_argument('--split',choices=['dev','eval','own'],default='dev');p.add_argument('--repeat',type=int,default=1);p.add_argument('--limit',type=int);p.add_argument('--case',action='append');p.add_argument('--live',action='store_true');p.add_argument('--dry-run',action='store_true');a=p.parse_args()
++    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--config',choices=['baseline'],default='baseline');p.add_argument('--split',choices=['dev','eval','own'],default='dev');p.add_argument('--repeat',type=int,default=1);p.add_argument('--limit',type=int);p.add_argument('--case',action='append');p.add_argument('--live',action='store_true');p.add_argument('--dry-run',action='store_true');p.add_argument('--mode',choices=['isolated','reuse'],default='isolated');p.add_argument('--resume',help='existing run ID, same arguments and file hashes');a=p.parse_args()
+     if a.repeat<1 or (a.split=='eval' and a.repeat<2 and not a.dry_run): p.error('eval requires at least two repeats')
+     cases=load_jsonl(ROOT/'evaluation/datasets'/f'cases_{a.split}.jsonl')
+     if a.case: cases=[c for c in cases if c['case_id'] in a.case]
+@@ -175,25 +254,52 @@
+         print(json.dumps({'cases':[c['case_id'] for c in cases],'attempts':len(cases)*a.repeat,'message_requests':a.repeat*sum(s['operation']=='message' for c in cases for s in c['steps'])},indent=2));return
+     if not a.live:p.error('real provider costs money; pass --live explicitly')
+     if not (ROOT/'.env').is_file():p.error('copy your local .env first')
+-    stamp=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+secrets.token_hex(3)
+-    out=ROOT/'evaluation/reports'/stamp;out.mkdir(parents=True,mode=0o700)
++    stamp=a.resume or datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+secrets.token_hex(3)
++    if not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}',stamp): p.error('invalid run ID')
++    out=ROOT/'evaluation/reports'/stamp
++    if a.resume and not out.is_dir(): p.error('run not found')
++    if not a.resume: out.mkdir(parents=True,mode=0o700)
++    lock=(out/'.run.lock').open('a')
++    try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
++    except BlockingIOError: p.error('run already active')
+     identities={x['user_id']:x for x in json.loads((ROOT/'data/service_state.json').read_text())['identities']}
+     corpus={(d['document_id'],d['version']):d for d in load_jsonl(ROOT/'data/knowledge.jsonl')}
+     profile=json.loads((ROOT/'configs/evaluation'/f'{a.config}.json').read_text());cfg=profile['agent_config']
+-    manifest={'version':'0.14.0','profile':a.config,'profile_definition':profile,'split':a.split,'repeat':a.repeat,'cases':[c['case_id'] for c in cases], 'agent_config':cfg,'endpoint':'/chat/stream','created_at':stamp,'files':{str(f.relative_to(ROOT)):hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted([ROOT/'uv.lock',ROOT/'pyproject.toml',ROOT/'Dockerfile',ROOT/'evaluation/run.py',ROOT/'evaluation/review.py',ROOT/'evaluation/datasets/tool_arguments.json',ROOT/'configs/evaluation'/f'{a.config}.json',ROOT/cfg,ROOT/'data/knowledge.jsonl',ROOT/'data/service_state.json',ROOT/'compose.evaluation.yml',*ROOT.glob('prompts/*.md'),*ROOT.glob('src/**/*.py'),ROOT/'evaluation/datasets'/f'cases_{a.split}.jsonl'])}}
+-    (out/'manifest.json').write_text(json.dumps(manifest,indent=2))
+-    stack=Stack('empath-eval-'+stamp.lower(),identities,cfg)
++    manifest={'version':'0.14.1','mode':a.mode,'profile':a.config,'profile_definition':profile,'split':a.split,'repeat':a.repeat,'cases':[c['case_id'] for c in cases], 'agent_config':cfg,'endpoint':'/chat/stream','created_at':stamp,'files':{str(f.relative_to(ROOT)):hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted([ROOT/'uv.lock',ROOT/'pyproject.toml',ROOT/'Dockerfile',ROOT/'evaluation/run.py',ROOT/'evaluation/review.py',ROOT/'evaluation/datasets/tool_arguments.json',ROOT/'configs/evaluation'/f'{a.config}.json',ROOT/cfg,ROOT/'data/knowledge.jsonl',ROOT/'data/service_state.json',ROOT/'compose.evaluation.yml',*ROOT.glob('prompts/*.md'),*ROOT.glob('src/**/*.py'),ROOT/'evaluation/datasets'/f'cases_{a.split}.jsonl'])}}
++    if a.resume:
++        if json.loads((out/'manifest.json').read_text())!=manifest:
++            p.error('resume refused: configuration or input hashes changed')
++        rows=load_jsonl(out/'attempts.jsonl') if (out/'attempts.jsonl').exists() else []
++    else:
++        atomic_json(out/'manifest.json',manifest)
++        rows=[]
++    done={(row['repeat'],row['case_id']) for row in rows}
++    planned={(r,c['case_id']) for r in range(1,a.repeat+1) for c in cases}
++    if len(done)!=len(rows) or not done<=planned: p.error('invalid prior attempt records')
++    atomic_json(out/'summary.json',aggregate(rows))
++    expected_runtime=next((r['runtime'] for r in rows if r.get('runtime')),None)
++    if done==planned:
++        lock.close(); print(out); return
++    # Fresh invocation suffix also avoids accidental reuse of resources left after a crash.
++    project='empath-eval-'+stamp.lower()+'-'+secrets.token_hex(3)
++    stack=Stack(project,identities,cfg,profile['limits'],reuse=a.mode=='reuse')
+     subprocess.run(['docker','volume','create','empath-eval-embedding-cache'],check=True,stdout=sys.stderr)
+     stack.run('build','empath','embeddings')
+-    rows=[]
+-    for repeat in range(1,a.repeat+1):
+-        for case in cases:
+-            print(f'{case["case_id"]} repeat={repeat}',file=sys.stderr,flush=True)
+-            case_stack=Stack('empath-eval-'+stamp.lower()+f'-r{repeat}-'+case['case_id'],identities,cfg)
+-            row=attempt(case_stack,case,repeat,identities,corpus);rows.append(row)
+-            with (out/'attempts.jsonl').open('a') as f:f.write(json.dumps(row,ensure_ascii=False)+'\n')
+-            (out/'summary.json').write_text(json.dumps(aggregate(rows),indent=2))
+-            if row.get('infrastructure_error'): raise SystemExit(f'Infrastructure failure; see {out}')
++    print(f'Evaluation run: {out}',file=sys.stderr,flush=True)
++    try:
++        for repeat in range(1,a.repeat+1):
++            for case in cases:
++                if (repeat,case['case_id']) in done: continue
++                print(f'{case["case_id"]} repeat={repeat}',file=sys.stderr,flush=True)
++                case_stack=stack if a.mode=='reuse' else Stack(project+f'-r{repeat}-'+case['case_id'],identities,cfg,profile['limits'])
++                row=attempt(case_stack,case,repeat,identities,corpus,expected_runtime);rows.append(row)
++                if expected_runtime is None: expected_runtime=row.get('runtime')
++                append_record(out/'attempts.jsonl',row)
++                atomic_json(out/'summary.json',aggregate(rows))
++                if row.get('infrastructure_error'): raise SystemExit(f'Infrastructure failure; see {out}')
++    finally:
++        if a.mode=='reuse': stack.shutdown()
++        lock.close()
+     print(out)
+ 
+ 
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,6 +1,6 @@
+ [project]
+ name = "empath"
+-version = "0.14.0"
++version = "0.14.1"
+ description = "Minimal Empath agent application scaffold"
+ requires-python = ">=3.13,<3.14"
+ dependencies = [
+--- a/src/empath/api.py
++++ b/src/empath/api.py
+@@ -9,6 +9,7 @@
+ from uuid import UUID, uuid4
+ 
+ from anyio import CancelScope
++from httpx import TimeoutException
+ from fastapi import FastAPI, HTTPException, Query, Request
+ from fastapi.exceptions import RequestValidationError
+ from fastapi.responses import JSONResponse, StreamingResponse
+@@ -16,7 +17,8 @@
+ 
+ from empath.agent.factory import build_input, create_agent
+ from empath import longterm
+-from empath.observability import RequestTelemetry, observed, setup as setup_telemetry, span, summary, prompt_version
++from empath.observability import RequestTelemetry, observed, setup as setup_telemetry, span, summary, prompt_version, safe_name
++from opentelemetry import trace
+ from empath.config import load_config
+ from empath.memory import conversation_guard, graph_options, open_checkpointer
+ from empath.journal import open_journal
+@@ -93,7 +95,12 @@
+ 
+ 
+ def error_code(exc, budget=None):
+-    if (isinstance(exc, (BudgetExceeded, TimeoutError))
++    current = trace.get_current_span()
++    current.set_attribute("request.error_type", safe_name(type(exc).__name__))
++    cause = getattr(exc, "__cause__", None) or getattr(exc, "__context__", None)
++    if cause is not None:
++        current.set_attribute("request.error_cause_type", safe_name(type(cause).__name__))
++    if (isinstance(exc, (BudgetExceeded, TimeoutError, TimeoutException))
+             or type(exc).__name__ == "APITimeoutError"
+             or (budget and budget.exceeded)):
+         return "limit_reached"
+@@ -128,7 +135,7 @@
+                 for item in provider:
+                     item.shutdown()
+ 
+-    app = FastAPI(title="Empath", version="0.14.0", lifespan=lifespan)
++    app = FastAPI(title="Empath", version="0.14.1", lifespan=lifespan)
+     app.add_middleware(RequestTelemetry)
+     app.state.checkpointer = None
+     active = set()
+--- a/src/empath/config.py
++++ b/src/empath/config.py
+@@ -43,6 +43,9 @@
+             raise ValueError("unsupported model parameters")
+         if self.parameters.get("max_retries", 0) != 0:
+             raise ValueError("provider retries disabled")
++        timeout = self.parameters.get("timeout", 30)
++        if type(timeout) not in (int, float) or not 0 < timeout <= 600:
++            raise ValueError("invalid model timeout")
+         maximum = self.parameters.get("max_tokens", 2000)
+         if type(maximum) is not int or not 1 <= maximum <= 8192:
+             raise ValueError("invalid max_tokens")
+--- a/src/empath/evaluation/metrics.py
++++ b/src/empath/evaluation/metrics.py
+@@ -1,6 +1,7 @@
+ """Evidence-based mechanical checks; semantic judgments remain explicit manual work."""
+ import json
+ import math
++from collections import Counter
+ 
+ 
+ def percentile(values, p):
+@@ -14,6 +15,7 @@
+     usage = bool(llm) and all('llm.input_tokens' in a and 'llm.output_tokens' in a for a in llm)
+     return {'llm_calls': len(llm) if spans else None,
+             'tool_calls': sum(s['name']=='tool.call' for s in spans) if spans else None,
++            'llm_errors': [a.get('llm.error_type', 'unknown') for a in llm if a.get('llm.outcome') == 'error'],
+             'input_tokens': sum(int(a['llm.input_tokens']) for a in llm) if usage else None,
+             'output_tokens': sum(int(a['llm.output_tokens']) for a in llm) if usage else None,
+             'cost_usd': sum(float(a['llm.cost_usd']) for a in llm) if complete else None,
+@@ -88,4 +90,7 @@
+             'input_tokens':sum(c['input_tokens'] for c in checks) if checks and all(c.get('input_tokens') is not None for c in checks) else None,
+             'output_tokens':sum(c['output_tokens'] for c in checks) if checks and all(c.get('output_tokens') is not None for c in checks) else None,
+             'mechanical_failures':sum(bool(r.get('violations')) for r in rows),
++            'infrastructure_failures':sum(bool(r.get('infrastructure_error')) for r in rows),
++            'failed_messages':len(messages)-len(successful),
++            'llm_error_types':dict(Counter(e for c in checks for e in c.get('llm_errors', []))),
+             'unreviewed_cases':len(rows)}
+--- a/src/empath/evaluation/worker.py
++++ b/src/empath/evaluation/worker.py
+@@ -1,5 +1,6 @@
+ """One step inside a disposable evaluation stack. JSON in/out; no credentials in output."""
+ import json
++import hashlib
+ import os
+ import sys
+ import time
+@@ -103,7 +104,7 @@
+     user, op = step["user_id"], step["operation"]
+     key = user + ":" + step.get("memory_key", "")
+     result = {"operation": op, "user_id": user}
+-    with httpx.Client(base_url="http://127.0.0.1:8000", headers=headers(user), timeout=90, trust_env=False) as client:
++    with httpx.Client(base_url="http://127.0.0.1:8000", headers=headers(user), timeout=150, trust_env=False) as client:
+         if op == "message":
+             session = user + ":" + step["session"]
+             cid = state["sessions"].setdefault(session, str(uuid4()))
+@@ -147,11 +148,21 @@
+             result.update(http_status=response.status_code, body=response.json(), proposal_id=pid)
+         elif op == "snapshot_memory":
+             result["facts"] = database_facts()
++        elif op == "initial_state_counts":
++            from empath.rag import connect
++            # Table names are fixed, not obtained from user input. The fresh
++            # checkpoint saver has initialized all its persistence tables.
++            with connect() as db:
++                result["counts"] = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
++                                    for table in ("empath_requests", "checkpoints", "checkpoint_blobs", "checkpoint_writes")}
++
+         elif op == "manifest":
+             from empath.config import load_config
+             from pathlib import Path
+             cfg = load_config(Path(os.environ["EMPATH_CONFIG"]))
+             result.update(model=cfg.model.name, parameters=cfg.model.parameters,
++                          provider_endpoint_sha256=hashlib.sha256((cfg.model.base_url or "").encode()).hexdigest(),
++                          worker_timeout_seconds=150,
+                           rag=cfg.rag.model_dump(exclude={"api_key_env"}),
+                           memory=cfg.memory.model_dump(exclude={"api_key_env"}),
+                           pricing=json.loads(os.getenv("EMPATH_LLM_PRICING", "{}")),
+--- a/src/empath/jaeger.py
++++ b/src/empath/jaeger.py
+@@ -29,6 +29,7 @@
+             key = a.get('key', '')
+             if key in {'request.id', 'request.outcome', 'request.ttft_ms', 'http.status_code',
+                        'http.response.status_code', 'tool.name', 'tool.outcome', 'tool.error_type',
++                       'llm.outcome', 'llm.error_type', 'request.error_type', 'request.error_cause_type',
+                        'llm.model', 'llm.input_tokens', 'llm.output_tokens', 'llm.cache_read_tokens',
+                        'llm.cache_creation_tokens', 'llm.cost_usd', 'llm.cost_status', 'llm.ttft_ms',
+                        'prompt.version', 'agent.attempt', 'retrieval.count',
+--- a/src/empath/observability.py
++++ b/src/empath/observability.py
+@@ -197,6 +197,10 @@
+             if not entry:
+                 return
+             s, _, _, kind, model = entry
++            if kind == "llm.call":
++                s.set_attribute("llm.outcome", "error" if failed else "success")
++                if failed:
++                    s.set_attribute("llm.error_type", safe_name(error_type or "UnfinishedCall"))
+             if kind == "tool.call":
+                 s.set_attribute("tool.outcome", "error" if failed else "success")
+                 if failed and error_type:
+--- a/src/empath/reliability.py
++++ b/src/empath/reliability.py
+@@ -105,7 +105,7 @@
+                 budget.telemetry.end(run_id, response)
+ 
+             def on_llm_error(self, error, *, run_id, **kwargs):
+-                budget.telemetry.end(run_id, failed=True)
++                budget.telemetry.end(run_id, failed=True, error_type=type(error).__name__)
+ 
+             def on_tool_end(self, output, *, run_id, **kwargs):
+                 failed = getattr(output, "status", None) == "error"
+--- a/tests/test_evaluation.py
++++ b/tests/test_evaluation.py
+@@ -128,3 +128,94 @@
+     row['steps'][0]['http_status']=200
+     row['steps'][0]['body']={'ticket_id':'T1'}
+     assert 'lost_response_not_observed' in run.checks_for_case(case,row,{'tickets':[]},who)
++
++
++def test_evaluation_timeout_profile(monkeypatch):
++    from empath.config import load_config, ModelConfig
++    monkeypatch.setenv('KIMI_MODEL','kimi-k3')
++    monkeypatch.setenv('KIMI_BASE_URL','https://example.invalid/v1')
++    monkeypatch.setenv('KIMI_REASONING_EFFORT','low')
++    base=load_config(Path('configs/nimbusdesk-kimi-local.yml'))
++    cfg=load_config(Path('configs/nimbusdesk-kimi-eval.yml'))
++    assert 'timeout' not in base.model.parameters
++    assert cfg.model.parameters == {**base.model.parameters,'timeout':90}
++    profile=json.loads(Path('configs/evaluation/baseline.json').read_text())
++    assert profile['llm_timeout_seconds'] < profile['limits']['timeout_seconds'] < profile['worker_timeout_seconds']
++    run=module('run');stack=run.Stack('empath-eval-test',{},profile['agent_config'],profile['limits'])
++    assert json.loads(stack.env['EVAL_LIMITS']) == {'timeout_seconds':120}
++    for value in (0,-1,True,'90',float('inf'),float('nan'),601):
++        with pytest.raises(ValueError):
++            ModelConfig(provider='openai',name='x',api_key_env='KEY',parameters={'timeout':value})
++
++
++def test_reuse_reset_preserves_only_encoder(monkeypatch):
++    run=module('run');stack=run.Stack('empath-eval-test',{},'x',reuse=True)
++    calls=[]
++    monkeypatch.setattr(stack,'run',lambda *args,**kw:calls.append(args))
++    monkeypatch.setattr(run.subprocess,'run',lambda args,**kw:calls.append(tuple(args)))
++    stack.cleanup()
++    assert calls == [('rm','--stop','--force','empath','seed','nimbusdesk','postgres','jaeger'),
++                     ('docker','volume','rm','empath-eval-test_empath_db','empath-eval-test_nimbus_data')]
++    stack.shutdown()
++    assert calls[-1] == ('down','--volumes','--remove-orphans')
++
++
++def test_diagnostic_log_redaction(monkeypatch):
++    from types import SimpleNamespace
++    run=module('run');stack=run.Stack('empath-eval-test',{},'x')
++    def fake(args,**kw):
++        if 'logs' in args:
++            return SimpleNamespace(stdout='provider secret-key\n'+json.dumps({'event':'execution','input_tokens':42,'api_key':'secret-key','prompt':'secret-prompt'}))
++        return SimpleNamespace(stdout=json.dumps([{'Service':'empath','State':'running','Health':'healthy','ExitCode':0,'Command':'secret-key'}]))
++    monkeypatch.setattr(run.subprocess,'run',fake)
++    data=stack.diagnostics()
++    assert data['request_events']==[{'event':'execution','input_tokens':42}]
++    assert data['services'][0]['Health']=='healthy'
++    assert 'secret' not in json.dumps(data)
++
++
++def test_atomic_reports(tmp_path):
++    run=module('run');path=tmp_path/'attempts.jsonl'
++    run.append_record(path,{'case_id':'a','repeat':1});run.append_record(path,{'case_id':'b','repeat':1})
++    assert [r['case_id'] for r in run.load_jsonl(path)]==['a','b']
++    summary=tmp_path/'summary.json';run.atomic_json(summary,{'n':1});run.atomic_json(summary,{'n':2})
++    assert json.loads(summary.read_text())=={'n':2} and not (tmp_path/'summary.json.tmp').exists()
++
++
++def test_error_aggregation_distinguishes_failures():
++    c=trace_metrics([{'name':'llm.call','attributes':{'llm.outcome':'error','llm.error_type':'ReadTimeout'}}])
++    rows=[{'steps':[{'operation':'message','outcome':'limit_reached','checks':c}],'violations':['message_failed']},
++          {'steps':[],'violations':['infrastructure_error'],'infrastructure_error':'OSError'}]
++    result=aggregate(rows)
++    assert result['llm_error_types']=={'ReadTimeout':1}
++    assert result['failed_messages']==1 and result['infrastructure_failures']==1
++    assert result['cost_usd'] is None
++
++
++def test_resume_preserves_manifest_and_skips_recorded(tmp_path, monkeypatch):
++    import shutil
++    import sys
++    run=module('run')
++    # Use a complete temporary copy, with no paid calls or Docker subprocesses.
++    root=tmp_path/'project'
++    shutil.copytree(Path('.'),root,ignore=shutil.ignore_patterns('.venv','__pycache__','.pytest_cache','reports','.env','.git'))
++    (root/'.env').write_text('')
++    monkeypatch.setattr(run,'ROOT',root)
++    monkeypatch.setattr(run.Stack,'run',lambda *args,**kw:None)
++    monkeypatch.setattr(run.subprocess,'run',lambda *args,**kw:None)
++    seen=[]
++    def attempt(stack,case,repeat,identities,corpus,expected_runtime=None):
++        seen.append(case['case_id'])
++        return {'case_id':case['case_id'],'repeat':repeat,'steps':[],'violations':[]}
++    monkeypatch.setattr(run,'attempt',attempt)
++    args=['run.py','--split','dev','--limit','2','--live']
++    monkeypatch.setattr(sys,'argv',args);run.main()
++    out=next((root/'evaluation/reports').iterdir())
++    assert seen==['dev-01','dev-02']
++    # Simulate interruption after the first durable record.
++    first=(out/'attempts.jsonl').read_text().splitlines()[0]
++    (out/'attempts.jsonl').write_text(first+'\n');seen.clear()
++    monkeypatch.setattr(sys,'argv',args+['--resume',out.name]);run.main()
++    assert seen==['dev-02'] and len(run.load_jsonl(out/'attempts.jsonl'))==2
++    (root/'prompts/nimbusdesk.md').write_text('changed')
++    with pytest.raises(SystemExit):run.main()
+--- a/tests/test_observability.py
++++ b/tests/test_observability.py
+@@ -139,3 +139,26 @@
+     assert tool.attributes['tool.outcome'] == 'error'
+     assert 'private args' not in str(tool.attributes)
+     provider.shutdown()
++
++
++def test_llm_failure_class_only(monkeypatch, callback_stub):
++    from empath.reliability import Budget, Limits
++    from empath.api import error_code
++    from httpx import ReadTimeout
++    exporter=InMemorySpanExporter()
++    provider=TracerProvider();provider.add_span_processor(SimpleSpanProcessor(exporter))
++    monkeypatch.setattr(obs.trace,'get_tracer',provider.get_tracer)
++    with obs.span('request'):
++        budget=Budget(Limits());handler=budget.options(None)['config']['callbacks'][0]
++        rid=uuid4();handler.on_chat_model_start({},[],run_id=rid,invocation_params={'model':'kimi-k3'})
++        error=ReadTimeout('secret-key-in-error')
++        handler.on_llm_error(error,run_id=rid)
++        assert error_code(error)=='limit_reached'
++    spans=exporter.get_finished_spans()
++    llm=next(s for s in spans if s.name=='llm.call')
++    assert llm.attributes['llm.outcome']=='error'
++    assert llm.attributes['llm.error_type']=='ReadTimeout'
++    assert llm.attributes['llm.cost_status']=='usage_unavailable'
++    assert next(s for s in spans if s.name=='request').attributes['request.error_type']=='ReadTimeout'
++    assert 'secret-key' not in str([s.attributes for s in spans])
++    provider.shutdown()
+--- a/uv.lock
++++ b/uv.lock
+@@ -268,7 +268,7 @@
+ 
+ [[package]]
+ name = "empath"
+-version = "0.14.0"
++version = "0.14.1"
+ source = { editable = "." }
+ dependencies = [
+     { name = "anyio" },

@@ -1,0 +1,28 @@
+# Opt-in overlay: COMPOSE_FILE=compose.yml:compose.embeddings.yml
+services:
+  embeddings:
+    image: empath-embeddings:0.15.1
+    build:
+      context: ./embedding_service
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    environment:
+      EMBEDDING_THREADS: "2"
+    volumes:
+      - embedding_cache:/var/cache/huggingface
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/v1/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      start_period: 300s
+      retries: 120
+    restart: unless-stopped
+  seed:
+    depends_on:
+      embeddings: {condition: service_healthy}
+  empath:
+    depends_on:
+      embeddings: {condition: service_healthy}
+volumes:
+  embedding_cache:

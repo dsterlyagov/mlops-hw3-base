@@ -1,0 +1,29 @@
+{
+  "experiment_sha256": "e17d893f113129d08feeee31fe766e500ef98c59f79e96f0bb4b1526694b12f0",
+  "submission_revision": "1.0.0-rc2",
+  "application_version": "0.15.2",
+  "submission_files": {
+    "GNUmakefile": "e281d07b12f69570b4db4ea640624572fcf26acddb76e32c3e175b2e70a80c93",
+    "submission/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "submission/bundled.py": "6826cc093c065d327db6ebc90e4daaf67541494adf252d17a94fcd344afe825b",
+    "submission/checks.py": "c9ddb67c92826719ad95e164f227bd48305d685d61b5562937060c5ccd65eac1",
+    "submission/cli.py": "cd983ca65be78f3ca8b8132100cdc59ac7d40dbefe36b716b4255517ad2fe448",
+    "submission/common.py": "573ff27ae554e345cab449d5072fe7d6a608761a59c06a703039e696f1cded18",
+    "submission/deployment.py": "baaa24f10915459b574831ec80568742f06198ac40af42e19122cd35eb5ca5d2",
+    "submission/fault_trace.py": "f9eb150f0358e7773b65b17a0d23017683efd5e1c77c0f089d4d792d8d8ff820",
+    "submission/gate.py": "f5cdec61a32889af8099402bc0f36d49123885661b29f190df30ceff4e516c99",
+    "submission/import_evidence.py": "3320cd49cf106a5ce86178ec21bcd17620db8d687a056a2302e494947f956066",
+    "submission/legacy_rc1.json": "a285d78e2b1ea643e078122cc04de3b280b7da1676421b44751213618d9437ae",
+    "submission/load.py": "d0b9c77dde24f0a5c57d9dc2a6772a07238f4cc1b7a9bacda922168f50b245d5",
+    "submission/load_client.py": "a428745b2e1d74117d5d0800b7e1dbe4d97fad284f2869cec3a4b352ddf5311a",
+    "submission/quality_report.py": "c1446f40346f6b31ab03283ccfd5cdab85751c9948047c03b27da471ffb6b216",
+    "submission/report.py": "dca6bf6af0ca1a378a034ddde27c3358986af0f997f1f95487dddf9088dff3fa",
+    "submission/rollback.py": "332290e4adbf27c81737b6630382fcef4aadaf47c411e47b889dbf37196b918f",
+    "submission/semantic.py": "b04faa8c9d714a3317cc11e5ad62e22b3ffcebdfff0daf2c360b29a17c1ecf45",
+    "submission/stages.py": "4206a833951b91b9fd128462733b9100d6a7de80b5146695bde739330e11faef",
+    "submission/tests/test_rc2.py": "1143b94e35ec7c1646a216d4e4e764547b32d2fac366c03520893b96acf5adcf",
+    "submission/tests/test_submission.py": "4aaff5ea129f05e258e6b478e83d4852bf5a59b0f2ab2ac21da5532582274fe6",
+    "tests/test_submission_faults.py": "af7c7c1ce3605e1d63abc2b4530b1469d046a4a87978d854fcaa9de2d1728c1a"
+  },
+  "created_at": "2026-12-14T15:02:06.122450+00:00"
+}

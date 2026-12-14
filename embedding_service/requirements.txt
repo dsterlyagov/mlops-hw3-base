@@ -1,0 +1,7 @@
+# Direct dependencies pinned. Transitive requirements are resolved at image build.
+fastapi==0.116.1
+uvicorn==0.35.0
+sentence-transformers==5.0.0
+transformers==4.53.3
+huggingface-hub==0.33.4
+sentencepiece==0.2.1

@@ -1,0 +1,20 @@
+model:
+  provider: openai_compatible
+  name: ${LOCAL_MODEL}
+  base_url: ${LOCAL_LLM_URL}
+  api_key_env: LOCAL_LLM_API_KEY
+agent:
+  system_prompt: prompts/nimbusdesk.md
+  tools: [search_knowledge, get_account, get_service_status, get_ticket, propose_ticket]
+rag:
+  embedding_model: ${EMBEDDING_MODEL}
+  api_key_env: OPENAI_API_KEY
+  dimensions: 1536
+  top_k: 4
+  context_chars: 4000
+memory:
+  embedding_model: ${EMBEDDING_MODEL}
+  api_key_env: OPENAI_API_KEY
+  dimensions: 1536
+  top_k: 4
+  context_chars: 3000

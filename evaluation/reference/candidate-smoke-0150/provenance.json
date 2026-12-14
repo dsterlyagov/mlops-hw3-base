@@ -1,0 +1,10 @@
+{
+  "source_archive": "candidate-smoke-0150.tar.gz",
+  "archive_sha256": "2ffee74b04b3a5ae2c1479c2fa19ff7e8205bdca6674736eb41f766f396d40e0",
+  "report_sha256": {
+    "summary.json": "915de7b30c6776dae9754f5a53dbce7934ce9c9cd71818a03e74302401f7be6b",
+    "manifest.json": "a5a74904afcba6ff85a0f886da3fed0a341235c9c8fef9de498b3b7bae0094fd",
+    "attempts.jsonl": "0a91ddaded66a5035781d21e4c3e96a6b3a5946ec5a813e9626fc55c48ad8faf"
+  },
+  "note": "Historical development evidence; not a formal 0.15.1 parallel comparison."
+}

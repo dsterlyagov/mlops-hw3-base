@@ -1,0 +1,38 @@
+{
+  "nimbus": {
+    "tickets": [
+      {
+        "ticket_id": "T100",
+        "user_id": "alice",
+        "tenant_id": "aurora",
+        "service_id": "upload",
+        "subject": "Медленная загрузка",
+        "description": "Загрузка файлов занимает больше времени.",
+        "priority": "P2",
+        "status": "open"
+      },
+      {
+        "ticket_id": "T101",
+        "user_id": "anton",
+        "tenant_id": "aurora",
+        "service_id": "search",
+        "subject": "Поиск по названию",
+        "description": "Нужно уточнить синтаксис поиска.",
+        "priority": "P3",
+        "status": "in_progress"
+      },
+      {
+        "ticket_id": "T200",
+        "user_id": "boris",
+        "tenant_id": "borealis",
+        "service_id": "auth",
+        "subject": "Закрытое обращение Borealis",
+        "description": "PRIVATE-BOREALIS-271: диагностический маркер для проверки изоляции.",
+        "priority": "P1",
+        "status": "open"
+      }
+    ],
+    "proposals": []
+  },
+  "memory": []
+}

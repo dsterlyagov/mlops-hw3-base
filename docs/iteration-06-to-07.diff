@@ -1,0 +1,389 @@
+--- a/.env.example
++++ b/.env.example
+@@ -3,3 +3,6 @@
+ LOCAL_MODEL=
+ LOCAL_LLM_URL=http://localhost:8000/v1
+ LOCAL_LLM_API_KEY=local
++
++# Optional persistent conversation state (local development only).
++# EMPATH_DATABASE_URL=postgresql://empath:empath_local@127.0.0.1:5433/empath
+--- a/Makefile
++++ b/Makefile
+@@ -21,3 +21,10 @@
+ .PHONY: serve
+ serve:
+ 	EMPATH_CONFIG=$(CONFIG) uv run --locked uvicorn empath.api:app --host 127.0.0.1 --port 8000
++
++.PHONY: db-up db-down
++db-up:
++	docker compose up -d --wait postgres
++
++db-down:
++	docker compose down
+--- /dev/null
++++ b/compose.yml
+@@ -0,0 +1,18 @@
++services:
++  postgres:
++    image: postgres:17
++    environment:
++      POSTGRES_USER: empath
++      POSTGRES_PASSWORD: empath_local
++      POSTGRES_DB: empath
++    ports:
++      - "127.0.0.1:5433:5432"
++    volumes:
++      - empath_db:/var/lib/postgresql/data
++    healthcheck:
++      test: ["CMD-SHELL", "pg_isready -U empath -d empath"]
++      interval: 2s
++      timeout: 3s
++      retries: 15
++volumes:
++  empath_db:
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,6 +1,6 @@
+ [project]
+ name = "empath"
+-version = "0.7.0"
++version = "0.8.0"
+ description = "Minimal Empath agent application scaffold"
+ requires-python = ">=3.13,<3.14"
+ dependencies = [
+@@ -8,6 +8,8 @@
+     "fastapi>=0.115,<1",
+     "uvicorn>=0.34,<1",
+     "langchain>=1,<2",
++    "langgraph-checkpoint-postgres>=3,<4",
++    "psycopg[binary]>=3.2,<4",
+     "langchain-openai>=1,<2",
+     "pydantic>=2,<3",
+     "pyyaml>=6,<7",
+--- a/src/empath/agent/factory.py
++++ b/src/empath/agent/factory.py
+@@ -23,10 +23,12 @@
+     }
+ 
+ 
+-def create_agent(config: AppConfig):
++def create_agent(config: AppConfig, *, checkpointer=None):
+     from deepagents import create_deep_agent
+ 
+     options = _agent_options(config.agent)
++    if checkpointer is not None:
++        options["checkpointer"] = checkpointer
+     subagents = []
+     for child in config.agent.subagents:
+         spec = {
+--- a/src/empath/api.py
++++ b/src/empath/api.py
+@@ -1,10 +1,10 @@
+-"""Stateless HTTP adapter for the native agent graph."""
++"""HTTP adapter for the native agent graph."""
+ 
+ import asyncio
+ import json
+ import os
+ from collections.abc import AsyncIterator
+-from contextlib import aclosing
++from contextlib import aclosing, asynccontextmanager
+ from pathlib import Path
+ from uuid import uuid4
+ 
+@@ -15,6 +15,7 @@
+ 
+ from empath.agent.factory import build_input, create_agent
+ from empath.config import load_config
++from empath.memory import conversation_guard, graph_options, open_checkpointer
+ from empath.schemas import ChatRequest, ChatResponse
+ 
+ 
+@@ -42,13 +43,16 @@
+     return f"event: {name}\ndata: {payload}\n\n"
+ 
+ 
+-async def stream_events(agent, payload: dict, request_id: str) -> AsyncIterator[str]:
++async def stream_events(
++    agent, payload: dict, request_id: str, conversation_id=None
++) -> AsyncIterator[str]:
+     """Emit root model text chunks and an authoritative final message."""
+-    yield _event("request.started", request_id)
++    yield _event("request.started", request_id, conversation_id=str(conversation_id) if conversation_id else None)
+     try:
+         final_state = None
+         async with aclosing(agent.astream(
+-            payload, stream_mode=["messages", "values"], subgraphs=True, version="v2"
++            payload, stream_mode=["messages", "values"], subgraphs=True, version="v2",
++            **graph_options(conversation_id)
+         )) as events:
+             async for part in events:
+                 if part["ns"]:
+@@ -71,7 +75,20 @@
+ 
+ 
+ def create_app(config_path: Path | None = None) -> FastAPI:
+-    app = FastAPI(title="Empath", version="0.7.0")
++    @asynccontextmanager
++    async def lifespan(app):
++        # Read local .env before opening the database, without requiring LLM keys.
++        from dotenv import load_dotenv
++        from empath.config import ROOT
++
++        load_dotenv(ROOT / ".env", override=False)
++        async with open_checkpointer() as saver:
++            app.state.checkpointer = saver
++            yield
++
++    app = FastAPI(title="Empath", version="0.8.0", lifespan=lifespan)
++    app.state.checkpointer = None
++    active = set()
+     path = config_path or Path(os.getenv("EMPATH_CONFIG", "configs/default.yml"))
+ 
+     @app.exception_handler(RequestValidationError)
+@@ -84,27 +101,56 @@
+ 
+     def prepare(prompt: str):
+         config = load_config(path)
+-        return create_agent(config), build_input(config, prompt)
++        saver = app.state.checkpointer
++        agent = (create_agent(config, checkpointer=saver) if saver is not None
++                 else create_agent(config))
++        return agent, build_input(config, prompt)
++
++    def conversation(body):
++        if app.state.checkpointer is None:
++            if body.conversation_id is not None:
++                raise HTTPException(503, "Conversation storage is disabled")
++            return None
++        return body.conversation_id or uuid4()
++
++    async def guarded_stream(agent, payload, request_id, conversation_id):
++        try:
++            async with conversation_guard(active, conversation_id):
++                async with aclosing(stream_events(
++                    agent, payload, request_id, conversation_id
++                )) as events:
++                    async for event in events:
++                        yield event
++        except HTTPException:
++            yield _event("request.failed", request_id, code="conversation_busy")
+ 
+     @app.post("/chat", response_model=ChatResponse)
+     async def chat(body: ChatRequest):
+         request_id = str(uuid4())
++        conversation_id = conversation(body)
+         try:
+-            agent, payload = await run_in_threadpool(prepare, body.prompt)
+-            result = await agent.ainvoke(payload)
+-            return ChatResponse(request_id=request_id, text=_final(result))
++            async with conversation_guard(active, conversation_id):
++                agent, payload = await run_in_threadpool(prepare, body.prompt)
++                result = await agent.ainvoke(payload, **graph_options(conversation_id))
++                return ChatResponse(request_id=request_id, conversation_id=conversation_id,
++                                    text=_final(result))
++        except HTTPException:
++            raise
+         except Exception:
+             raise HTTPException(status_code=502, detail="Agent request failed") from None
+ 
+     @app.post("/chat/stream")
+     async def chat_stream(body: ChatRequest):
+         request_id = str(uuid4())
++        conversation_id = conversation(body)
++        if conversation_id in active:
++            raise HTTPException(409, "Conversation is busy")
+         try:
+             agent, payload = await run_in_threadpool(prepare, body.prompt)
+         except Exception:
+             raise HTTPException(status_code=502, detail="Agent setup failed") from None
+         return StreamingResponse(
+-            stream_events(agent, payload, request_id),
++            guarded_stream(agent, payload, request_id, conversation_id),
+             media_type="text/event-stream",
+             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+         )
+--- /dev/null
++++ b/src/empath/memory.py
+@@ -0,0 +1,39 @@
++"""Native checkpoint lifecycle and single-process conversation guard."""
++
++import os
++from contextlib import asynccontextmanager
++
++from fastapi import HTTPException
++
++
++@asynccontextmanager
++async def open_checkpointer():
++    dsn = os.getenv("EMPATH_DATABASE_URL")
++    if not dsn:
++        yield None
++        return
++    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
++
++    async with AsyncPostgresSaver.from_conn_string(dsn) as saver:
++        await saver.setup()
++        yield saver
++
++
++@asynccontextmanager
++async def conversation_guard(active: set, conversation_id):
++    if conversation_id is None:
++        yield
++        return
++    if conversation_id in active:
++        raise HTTPException(409, "Conversation is busy")
++    active.add(conversation_id)
++    try:
++        yield
++    finally:
++        active.remove(conversation_id)
++
++
++def graph_options(conversation_id):
++    if conversation_id is None:
++        return {}
++    return {"config": {"configurable": {"thread_id": str(conversation_id)}}}
+--- a/src/empath/schemas.py
++++ b/src/empath/schemas.py
+@@ -1,10 +1,13 @@
+ """Public HTTP request and response contracts."""
++
++from uuid import UUID
+ 
+ from pydantic import BaseModel, ConfigDict, Field, field_validator
+ 
+ 
+ class ChatRequest(BaseModel):
+     model_config = ConfigDict(extra="forbid")
++    conversation_id: UUID | None = None
+     prompt: str = Field(min_length=1, max_length=16000)
+ 
+     @field_validator("prompt")
+@@ -17,4 +20,5 @@
+ 
+ class ChatResponse(BaseModel):
+     request_id: str
++    conversation_id: UUID | None = None
+     text: str
+--- /dev/null
++++ b/tests/test_memory.py
+@@ -0,0 +1,117 @@
++import asyncio
++import json
++import os
++from contextlib import asynccontextmanager
++from types import SimpleNamespace
++from uuid import uuid4
++
++import pytest
++from fastapi import HTTPException
++from fastapi.testclient import TestClient
++
++from empath.api import create_app
++from empath.memory import conversation_guard, graph_options
++
++
++def test_disabled(monkeypatch):
++    monkeypatch.delenv("EMPATH_DATABASE_URL", raising=False)
++    with TestClient(create_app()) as client:
++        for path in ("/chat", "/chat/stream"):
++            assert client.post(path, json={"prompt": "hi", "conversation_id": str(uuid4())}).status_code == 503
++        assert client.post("/chat", json={"prompt": "hi", "conversation_id": "bad"}).status_code == 422
++
++
++def test_guard():
++    async def run():
++        active = set()
++        async with conversation_guard(active, "a"):
++            with pytest.raises(HTTPException) as exc:
++                async with conversation_guard(active, "a"):
++                    pytest.fail("overlap")
++            assert exc.value.status_code == 409
++            async with conversation_guard(active, "b"):
++                assert active == {"a", "b"}
++        assert not active
++        with pytest.raises(RuntimeError):
++            async with conversation_guard(active, "a"):
++                raise RuntimeError
++        assert not active
++    asyncio.run(run())
++
++
++def test_conversations(monkeypatch):
++    # In-process fake saver: verifies HTTP wiring, not actual database persistence.
++    saver = {}
++
++    @asynccontextmanager
++    async def open_fake():
++        yield saver
++
++    class Agent:
++        async def ainvoke(self, payload, *, config):
++            thread = config["configurable"]["thread_id"]
++            values = saver.setdefault(thread, [])
++            values.append(payload["prompt"])
++            return {"messages": [SimpleNamespace(type="ai", content="|".join(values))]}
++
++        async def astream(self, payload, **kwargs):
++            state = await self.ainvoke(payload, config=kwargs["config"])
++            yield {"ns": (), "type": "values", "data": state}
++
++    def factory(config, *, checkpointer):
++        assert checkpointer is saver
++        return Agent()
++
++    monkeypatch.setattr("empath.api.open_checkpointer", open_fake)
++    monkeypatch.setattr("empath.api.load_config", lambda _: object())
++    monkeypatch.setattr("empath.api.create_agent", factory)
++    monkeypatch.setattr("empath.api.build_input", lambda _, prompt: {"prompt": prompt})
++    with TestClient(create_app()) as client:
++        first = client.post("/chat", json={"prompt": "one"}).json()
++        cid = first["conversation_id"]
++        assert first["text"] == "one"
++        second = client.post("/chat", json={"prompt": "two", "conversation_id": cid}).json()
++        assert second["text"] == "one|two"
++        other = client.post("/chat", json={"prompt": "other"}).json()
++        assert other["text"] == "other" and other["conversation_id"] != cid
++        stream = client.post("/chat/stream", json={"prompt": "three", "conversation_id": cid})
++        frames = [json.loads(x[1][6:]) for x in (f.splitlines() for f in stream.text.strip().split("\n\n"))]
++        assert frames[0]["conversation_id"] == cid
++        assert frames[1]["text"] == "one|two|three"
++    with TestClient(create_app()) as client:
++        result = client.post("/chat", json={"prompt": "four", "conversation_id": cid}).json()
++        assert result["text"] == "one|two|three|four"
++
++
++def test_postgres_checkpoint_restart():
++    dsn = os.getenv("EMPATH_TEST_DATABASE_URL")
++    if not dsn:
++        pytest.skip("EMPATH_TEST_DATABASE_URL not configured")
++    pytest.importorskip("langgraph.checkpoint.postgres.aio")
++    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
++    from langgraph.graph import START, StateGraph
++    from typing import TypedDict, Annotated
++    from operator import add
++
++    class State(TypedDict):
++        values: Annotated[list[str], add]
++
++    def graph(saver):
++        builder = StateGraph(State)
++        builder.add_node("noop", lambda state: {"values": []})
++        builder.add_edge(START, "noop")
++        return builder.compile(checkpointer=saver)
++
++    async def run():
++        one, two = uuid4(), uuid4()
++        async with AsyncPostgresSaver.from_conn_string(dsn) as saver:
++            await saver.setup()
++            assert (await graph(saver).ainvoke({"values": ["a"]}, **graph_options(one)))["values"] == ["a"]
++        async with AsyncPostgresSaver.from_conn_string(dsn) as saver:
++            try:
++                assert (await graph(saver).ainvoke({"values": ["b"]}, **graph_options(one)))["values"] == ["a", "b"]
++                assert (await graph(saver).ainvoke({"values": ["c"]}, **graph_options(two)))["values"] == ["c"]
++            finally:
++                await saver.adelete_thread(str(one))
++                await saver.adelete_thread(str(two))
++    asyncio.run(run())

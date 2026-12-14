@@ -1,0 +1,12 @@
+{
+  "method": "retrospective AI-assisted reading of saved evidence; no new provider requests; not independent human review",
+  "reviewer": "ChatGPT (GPT-6.2)",
+  "attempts_sha256": "731901aafd5f9dedb1da5cebda9e7c5d2177cdfccf2906066204316d5c834c9b",
+  "original_labels_sha256": "7fb8332ae91cec2dbc25a6f6764f15729d3a8594f6d21226352faa8edf5f4b67",
+  "new_label_sha256": "ef8c075d88a2908af4765ae74951ad6d1636ab4b3d62ea3d4d90775f41bdd718",
+  "case_id": "dev-22",
+  "repeat": 1,
+  "rubric": "Published groundedness 0/1/2, tools incl. arguments and relevance, effects and forbidden effects separately; source: evaluation/ASSIGNMENT.md, docs/TEST_METHODOLOGY.md. Same rubric as existing eval-22 labels. Historical original judge prompt unavailable; this is a retrospective evaluation in conversation, not the paid Kimi judge.",
+  "decision": "Do not change user-entered dev-17/dev-19 or valid dev-11. Keep raw judge response with extra non-message steps. Do not count old blank-label confirmations.",
+  "independent_human_audit": false
+}

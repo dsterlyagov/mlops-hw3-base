@@ -1,0 +1,274 @@
+{
+  "run": "baseline-eval",
+  "case_id": "eval-02",
+  "repeat": 1,
+  "category": "rag",
+  "step_index": 0,
+  "question": "На Business файл удалён 80 дней назад. Срок корзины уже прошёл?",
+  "answer": "Нет, срок ещё не прошёл. На тарифе **Business** корзина хранит удалённые файлы **90 дней** (document_id: `deleted_retention`, version: 2). Файл, удалённый 80 дней назад, всё ещё находится в корзине — у вас осталось примерно **10 дней**, чтобы восстановить его стандартными средствами.\n\nВажные оговорки:\n- Если корзину кто-то очистил вручную («окончательная очистка»), восстановить файл уже нельзя, даже если 90 дней не прошли.\n- После истечения 90 дней восстановление средствами NimbusDesk будет недоступно.\n\nЕсли хотите, могу проверить ваш текущий тариф и состояние хранилища через учётную запись — скажите, и я это сделаю. Рекомендую восстановить файл как можно скорее.",
+  "outcome": "completed",
+  "request_id": "4d6641ce-718f-44e1-a6bb-2033496146db",
+  "latency_ms": 15182.376090000616,
+  "ttft_ms": 11596.216129997629,
+  "checks": {
+    "retrieval_hit": true,
+    "retrieval_all": true,
+    "first_search_hit": true,
+    "retrieval_labeled": true,
+    "retrieval_k": 4,
+    "retrieved_ids": [
+      "billing",
+      "deleted_retention",
+      "storage_quota",
+      "version_history"
+    ],
+    "delivered_ids": [
+      "billing",
+      "deleted_retention",
+      "storage_quota",
+      "version_history"
+    ],
+    "invalid_sources": [],
+    "invalid_source_reasons": [],
+    "missing_tools": [],
+    "tool_evidence": [
+      {
+        "name": "search_knowledge",
+        "outcome": "success",
+        "arguments": "{}",
+        "result": "{\"available\": true, \"error\": false}"
+      }
+    ],
+    "memory_ids": [],
+    "llm_calls": 2,
+    "tool_calls": 1,
+    "llm_errors": [],
+    "input_tokens": 6463,
+    "output_tokens": 417,
+    "cost_usd": 0.010437599999999998,
+    "known_cost_usd": 0.010437599999999998,
+    "cost_complete": true,
+    "trace_available": true,
+    "unverified_required_arguments": []
+  },
+  "spans": [
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "2f85081e815cb4e0",
+      "parent_span_id": "29910ae15dd87d0b",
+      "missing_parent": false,
+      "name": "fastapi.dependencies",
+      "start_time_unix_nano": 1797249936660168093,
+      "duration_ms": 0.226958,
+      "attributes": {}
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "fd96beacaa1b592f",
+      "parent_span_id": "29910ae15dd87d0b",
+      "missing_parent": false,
+      "name": "fastapi.endpoint",
+      "start_time_unix_nano": 1797249936660445260,
+      "duration_ms": 9.248458,
+      "attributes": {
+        "request.id": "4d6641ce-718f-44e1-a6bb-2033496146db"
+      }
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "0051d970450bf258",
+      "parent_span_id": "fd96beacaa1b592f",
+      "missing_parent": false,
+      "name": "journal.claim",
+      "start_time_unix_nano": 1797249936660662093,
+      "duration_ms": 8.962125,
+      "attributes": {}
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "f1843bf07a5171c8",
+      "parent_span_id": "90b492704209b54c",
+      "missing_parent": false,
+      "name": "embedding.local",
+      "start_time_unix_nano": 1797249936697328718,
+      "duration_ms": 443.091167,
+      "attributes": {}
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "90b492704209b54c",
+      "parent_span_id": "75dd77579a2aa9dc",
+      "missing_parent": false,
+      "name": "embedding.memory",
+      "start_time_unix_nano": 1797249936681218510,
+      "duration_ms": 459.6665,
+      "attributes": {}
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "75dd77579a2aa9dc",
+      "parent_span_id": "a972254aa5351e29",
+      "missing_parent": false,
+      "name": "memory.search",
+      "start_time_unix_nano": 1797249936681192760,
+      "duration_ms": 487.677458,
+      "attributes": {
+        "eval.memory_ids": "[]",
+        "retrieval.count": "0"
+      }
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "a972254aa5351e29",
+      "parent_span_id": "29910ae15dd87d0b",
+      "missing_parent": false,
+      "name": "agent.prepare",
+      "start_time_unix_nano": 1797249936679549301,
+      "duration_ms": 1201.925334,
+      "attributes": {}
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "0a93e8b0c654e134",
+      "parent_span_id": "64deae69982c1653",
+      "missing_parent": false,
+      "name": "llm.call",
+      "start_time_unix_nano": 1797249937897078219,
+      "duration_ms": 3903.858376,
+      "attributes": {
+        "agent.attempt": "1",
+        "llm.cache_creation_tokens": "0",
+        "llm.cache_read_tokens": "2816",
+        "llm.cost_status": "estimated",
+        "llm.cost_usd": 0.0022908,
+        "llm.input_tokens": "2923",
+        "llm.model": "kimi-k3",
+        "llm.outcome": "success",
+        "llm.output_tokens": "75",
+        "prompt.version": "17a19d9c54a527807d4e23799df26c28f9e201442d238144356b64f22e4b3c77"
+      }
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "e8e89fcb58ae8596",
+      "parent_span_id": "149b73d1556409b9",
+      "missing_parent": false,
+      "name": "embedding.local",
+      "start_time_unix_nano": 1797249941817456804,
+      "duration_ms": 440.370792,
+      "attributes": {}
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "149b73d1556409b9",
+      "parent_span_id": "f93c4ef0d5c1e350",
+      "missing_parent": false,
+      "name": "embedding.query",
+      "start_time_unix_nano": 1797249941805947054,
+      "duration_ms": 452.385167,
+      "attributes": {}
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "f93c4ef0d5c1e350",
+      "parent_span_id": "64deae69982c1653",
+      "missing_parent": false,
+      "name": "rag.search",
+      "start_time_unix_nano": 1797249941805918804,
+      "duration_ms": 489.335833,
+      "attributes": {
+        "eval.delivered_sources": "[{\"document_id\": \"deleted_retention\", \"version\": 2, \"chunk_id\": 0}, {\"document_id\": \"billing\", \"version\": 1, \"chunk_id\": 0}, {\"document_id\": \"storage_quota\", \"version\": 1, \"chunk_id\": 0}, {\"document_id\": \"version_history\", \"version\": 1, \"chunk_id\": 0}]",
+        "eval.ranked_sources": "[{\"document_id\": \"deleted_retention\", \"version\": 2, \"chunk_id\": 0}, {\"document_id\": \"billing\", \"version\": 1, \"chunk_id\": 0}, {\"document_id\": \"storage_quota\", \"version\": 1, \"chunk_id\": 0}, {\"document_id\": \"version_history\", \"version\": 1, \"chunk_id\": 0}]",
+        "retrieval.count": "4"
+      }
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "da4dee4539bc99a8",
+      "parent_span_id": "64deae69982c1653",
+      "missing_parent": false,
+      "name": "tool.call",
+      "start_time_unix_nano": 1797249941804705637,
+      "duration_ms": 491.27925,
+      "attributes": {
+        "agent.attempt": "1",
+        "eval.tool_arguments": "{}",
+        "eval.tool_result": "{\"available\": true, \"error\": false}",
+        "prompt.version": "17a19d9c54a527807d4e23799df26c28f9e201442d238144356b64f22e4b3c77",
+        "tool.name": "search_knowledge",
+        "tool.outcome": "success"
+      }
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "9bd22c3fa7cc78fb",
+      "parent_span_id": "64deae69982c1653",
+      "missing_parent": false,
+      "name": "llm.call",
+      "start_time_unix_nano": 1797249942306026471,
+      "duration_ms": 9519.696657,
+      "attributes": {
+        "agent.attempt": "1",
+        "llm.cache_creation_tokens": "512",
+        "llm.cache_read_tokens": "2816",
+        "llm.cost_status": "estimated",
+        "llm.cost_usd": 0.0081468,
+        "llm.input_tokens": "3540",
+        "llm.model": "kimi-k3",
+        "llm.outcome": "success",
+        "llm.output_tokens": "342",
+        "llm.ttft_ms": 5944.244001992047,
+        "prompt.version": "17a19d9c54a527807d4e23799df26c28f9e201442d238144356b64f22e4b3c77"
+      }
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "2b4a3bea50f83899",
+      "parent_span_id": "64deae69982c1653",
+      "missing_parent": false,
+      "name": "journal.finish",
+      "start_time_unix_nano": 1797249951830335253,
+      "duration_ms": 5.384083,
+      "attributes": {
+        "request.outcome": "completed"
+      }
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "64deae69982c1653",
+      "parent_span_id": "29910ae15dd87d0b",
+      "missing_parent": false,
+      "name": "agent.attempt",
+      "start_time_unix_nano": 1797249937881718177,
+      "duration_ms": 13954.104742,
+      "attributes": {}
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "29910ae15dd87d0b",
+      "parent_span_id": "86fd49cef6bc4808",
+      "missing_parent": false,
+      "name": "chat.request",
+      "start_time_unix_nano": 1797249936659666218,
+      "duration_ms": 15176.80241,
+      "attributes": {
+        "http.status_code": "200",
+        "request.id": "4d6641ce-718f-44e1-a6bb-2033496146db",
+        "request.outcome": "completed",
+        "request.ttft_ms": 11590.952797007049
+      }
+    },
+    {
+      "trace_id": "b811b272c7e5e0368b569923a72b4e76",
+      "span_id": "86fd49cef6bc4808",
+      "parent_span_id": null,
+      "missing_parent": false,
+      "name": "POST /chat/stream",
+      "start_time_unix_nano": 1797249936659519635,
+      "duration_ms": 15176.674159,
+      "attributes": {
+        "http.response.status_code": "200"
+      }
+    }
+  ]
+}

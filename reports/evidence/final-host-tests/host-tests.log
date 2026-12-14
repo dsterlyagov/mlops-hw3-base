@@ -1,0 +1,33 @@
+test_blank_label_audit_not_counted_even_if_hash_matches (test_final.FinalTest.test_blank_label_audit_not_counted_even_if_hash_matches) ... ok
+test_exact_message_projection (test_final.FinalTest.test_exact_message_projection) ... ok
+test_invalid_label_cannot_be_confirmed (test_final.FinalTest.test_invalid_label_cannot_be_confirmed) ... ok
+test_legacy_rc3_exact_only (test_final.FinalTest.test_legacy_rc3_exact_only) ... ok
+test_restore_export_rejects_tampering_preserves_local (test_final.FinalTest.test_restore_export_rejects_tampering_preserves_local) ... ok
+test_ambiguous_paid_judge_never_replayed (test_rc2.RC2Test.test_ambiguous_paid_judge_never_replayed) ... ok
+test_audit_sample_balanced_and_contains_disagreements (test_rc2.RC2Test.test_audit_sample_balanced_and_contains_disagreements) ... ok
+test_evidence_chunks_and_scope (test_rc2.RC2Test.test_evidence_chunks_and_scope) ... ok
+test_existing_labels_never_invoke_judge (test_rc2.RC2Test.test_existing_labels_never_invoke_judge) ... ok
+test_legacy_metadata_compatibility_explicit_only (test_rc2.RC2Test.test_legacy_metadata_compatibility_explicit_only) ... ok
+test_mocked_judge_validation_and_unknown_cost (test_rc2.RC2Test.test_mocked_judge_validation_and_unknown_cost) ... ok
+test_optional_data_import_no_overwrite (test_rc2.RC2Test.test_optional_data_import_no_overwrite) ... ok
+test_reference_restores_all_144_without_overwrite (test_rc2.RC2Test.test_reference_restores_all_144_without_overwrite) ... ok
+test_confirmation_persists_and_resumes (test_rc3.RC3Test.test_confirmation_persists_and_resumes) ... ok
+test_details_then_skip (test_rc3.RC3Test.test_details_then_skip) ... ok
+test_legacy_rc2_exact (test_rc3.RC3Test.test_legacy_rc2_exact) ... ok
+test_one_click_confirmation (test_rc3.RC3Test.test_one_click_confirmation) ... ok
+test_exact_recovery_offline (test_submission.SubmissionTest.test_exact_recovery_offline) ... ok
+test_frozen_core_and_plan (test_submission.SubmissionTest.test_frozen_core_and_plan) ... ok
+test_load_denominator_warmup_cost_unknown (test_submission.SubmissionTest.test_load_denominator_warmup_cost_unknown) ... ok
+test_load_quota_fallback_and_safety (test_submission.SubmissionTest.test_load_quota_fallback_and_safety) ... ok
+test_load_rejects_missing_measurement_and_mixture (test_submission.SubmissionTest.test_load_rejects_missing_measurement_and_mixture) ... ok
+test_load_rejects_wrong_concurrency (test_submission.SubmissionTest.test_load_rejects_wrong_concurrency) ... ok
+test_package_filter (test_submission.SubmissionTest.test_package_filter) ... ok
+test_pytest_counts (test_submission.SubmissionTest.test_pytest_counts) ... ok
+test_run_completion_requires_exact_attempts (test_submission.SubmissionTest.test_run_completion_requires_exact_attempts) ... ok
+test_selection_is_conservative (test_submission.SubmissionTest.test_selection_is_conservative) ... ok
+
+----------------------------------------------------------------------
+Ran 27 tests in 1.778s
+
+OK
+Existing evidence retained: /tmp/tmpumz8e8cp/b

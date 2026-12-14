@@ -1,0 +1,9 @@
+{
+  "empath": true,
+  "postgres_and_index": true,
+  "nimbusdesk": true,
+  "rag_embeddings": true,
+  "memory_embeddings": true,
+  "jaeger": true,
+  "llm_metadata": true
+}

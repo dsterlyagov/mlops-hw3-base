@@ -1,0 +1,23 @@
+model:
+  provider: openai
+  name: ${LLM_MODEL}
+  api_key_env: OPENAI_API_KEY
+  parameters:
+    temperature: 0.2
+    timeout: 30
+    max_retries: 0
+
+agent:
+  system_prompt: prompts/system.md
+  tools:
+    - calculate_sum
+  skills:
+    - calculation
+  subagents:
+    - name: calculation-assistant
+      description: Delegate arithmetic tasks requiring a calculation tool.
+      system_prompt: prompts/calculation.md
+      tools:
+        - calculate_sum
+      skills:
+        - calculation

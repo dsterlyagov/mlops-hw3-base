@@ -1,0 +1,2 @@
+{"planned_attempts": 48, "recorded_attempts": 20, "complete": false, "stop_reason": "infrastructure_failure", "runner_error": null, "workers": 2, "invocation_wall_seconds": 584.6233219580026, "project_prefix": "empath-eval-20261214t120447z-cac00a-801d8d"}
+{"planned_attempts": 48, "recorded_attempts": 48, "complete": true, "stop_reason": null, "runner_error": null, "workers": 2, "invocation_wall_seconds": 819.9068555409904, "project_prefix": "empath-eval-20261214t120447z-cac00a-6f97b9"}

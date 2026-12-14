@@ -1,0 +1,155 @@
+diff -ru '--exclude=docs' '--exclude=__pycache__' empath-iteration-12a/.env.example empath-iteration-12a.1/.env.example
+--- empath-iteration-12a/.env.example	2026-12-11 19:42:58.000000000 +0000
++++ empath-iteration-12a.1/.env.example	2026-12-12 13:18:10.757989179 +0000
+@@ -34,3 +34,10 @@
+ EMPATH_CONFIG=configs/nimbusdesk.yml
+ # Explicit opt-in: allow synthetic tenant/operator documents to embedding provider.
+ EMPATH_INCLUDE_RESTRICTED=0
++
++# Moonshot generation; embeddings remain independently configured.
++KIMI_MODEL=kimi-k3
++KIMI_BASE_URL=https://api.moonshot.ai/v1
++KIMI_API_KEY=
++KIMI_REASONING_EFFORT=low
++# EMPATH_CONFIG=configs/nimbusdesk-kimi.yml
+diff -ru '--exclude=docs' '--exclude=__pycache__' empath-iteration-12a/CHANGELOG.md empath-iteration-12a.1/CHANGELOG.md
+--- empath-iteration-12a/CHANGELOG.md	2026-12-11 19:44:56.000000000 +0000
++++ empath-iteration-12a.1/CHANGELOG.md	2026-12-12 13:18:47.297653370 +0000
+@@ -96,3 +96,8 @@
+ - Health reports provider metadata separately; no paid inference probes.
+ - Local-generation NimbusDesk profile, named persistent volumes, explicit destructive clean.
+ - 108 local tests passed, 9 skipped; Docker and uv.lock not verified (network timeout).
++
++## 0.13.1 — Iteration 12a.1
++
++- Moonshot provider, Kimi profile, metadata listing probe and 12 new regression cases.
++- 120 passed, 9 skipped; full deployment pending.
+diff -ru '--exclude=docs' '--exclude=__pycache__' empath-iteration-12a/README.md empath-iteration-12a.1/README.md
+--- empath-iteration-12a/README.md	2026-12-11 19:44:56.000000000 +0000
++++ empath-iteration-12a.1/README.md	2026-12-12 13:18:47.290550258 +0000
+@@ -200,3 +200,10 @@
+ make serve CONFIG=configs/memory.yml
+ ```
+ Use existing authenticated chat commands. Visit http://127.0.0.1:16686 and search service `empath`. Metrics export to stdout (Jaeger does not accept metrics). Capture server stdout/stderr for experiments. `pytest -q tests/test_observability.py` exercises the real SDK without a network. See docs/ARCHITECTURE.md for boundaries and gaps; no real model, Docker or PostgreSQL integration run was performed in the build environment.
++## Iteration 12a.1 — Moonshot (0.13.1)
++
++Select `EMPATH_CONFIG=configs/nimbusdesk-kimi.yml` in `.env`, set `KIMI_API_KEY`, and retain `KIMI_MODEL=kimi-k3`, `KIMI_BASE_URL=https://api.moonshot.ai/v1`, `KIMI_REASONING_EFFORT=low`. The profile still requires `OPENAI_API_KEY` and `EMBEDDING_MODEL=text-embedding-3-small` for RAG and long-term memory. `LLM_MODEL` is not used by this profile. Set valid authentication tokens and database settings as before. Run `make lock` (also when upgrading an existing lock), `make up`, `make health`. If switching a running deployment, use `make up`, not merely `make restart`, so Compose applies the changed environment and image. No volume deletion needed when embeddings are unchanged.
++
++The `moonshot` provider selects the external `langchain-moonshot` ChatMoonshot adapter; no custom model wrapper. Only low/high/max reasoning effort is allowed; defaults to low. Existing timeout, max_tokens and zero retries remain. Compose already passes `.env` to seed and empath; image tags updated. Metadata probe uses GET /models and checks the requested ID. NimbusDesk, graph, memory, RAG and embedding factory unchanged. The external package range >=0.1.0,<1 must be resolved together with the existing runtime dependencies; exact versions of the user's successful smoke test were not captured.
++
++User-provided terminal evidence: raw API generation, tool roundtrip and SSE passed; ChatMoonshot invoke/tool roundtrip passed; Deep Agents async invoke and message streaming passed with a fake get_account tool. These were isolated tests, not the packaged application. Local package regression: 120 passed, 9 skipped, Python 3.13.5. New tests mock the adapter constructor and HTTP metadata endpoint; no live credentials used. Full Docker deployment, PostgreSQL checkpoints with Kimi, streaming usage deduplication (API emits usage twice), dependency resolution and native SDK tests remain unverified. No lockfile generated. No actual provider prices or performance claims.
+diff -ru '--exclude=docs' '--exclude=__pycache__' empath-iteration-12a/compose.yml empath-iteration-12a.1/compose.yml
+--- empath-iteration-12a/compose.yml	2026-12-11 19:42:57.000000000 +0000
++++ empath-iteration-12a.1/compose.yml	2026-12-12 13:18:10.758286496 +0000
+@@ -1,6 +1,6 @@
+ name: empath
+ x-app: &app
+-  image: empath:0.13.0
++  image: empath:0.13.1
+   build:
+     context: .
+     target: production
+@@ -91,7 +91,7 @@
+       retries: 30
+   tests:
+     profiles: [test]
+-    image: empath-test:0.13.0
++    image: empath-test:0.13.1
+     build: {context: ., target: test}
+     environment:
+       EMPATH_TEST_DATABASE_URL: postgresql://test:test_only@test-db:5432/test
+Only in empath-iteration-12a.1/configs: nimbusdesk-kimi.yml
+diff -ru '--exclude=docs' '--exclude=__pycache__' empath-iteration-12a/pyproject.toml empath-iteration-12a.1/pyproject.toml
+--- empath-iteration-12a/pyproject.toml	2026-12-11 19:41:30.000000000 +0000
++++ empath-iteration-12a.1/pyproject.toml	2026-12-12 13:18:10.758651196 +0000
+@@ -1,6 +1,6 @@
+ [project]
+ name = "empath"
+-version = "0.13.0"
++version = "0.13.1"
+ description = "Minimal Empath agent application scaffold"
+ requires-python = ">=3.13,<3.14"
+ dependencies = [
+@@ -16,6 +16,7 @@
+     "langgraph-checkpoint-postgres>=3,<4",
+     "psycopg[binary]>=3.2,<4",
+     "langchain-openai>=1,<2",
++    "langchain-moonshot>=0.1.0,<1",
+     "pydantic>=2,<3",
+     "pyyaml>=6,<7",
+     "python-dotenv>=1,<2",
+diff -ru '--exclude=docs' '--exclude=__pycache__' empath-iteration-12a/src/empath/api.py empath-iteration-12a.1/src/empath/api.py
+--- empath-iteration-12a/src/empath/api.py	2026-12-11 19:41:30.000000000 +0000
++++ empath-iteration-12a.1/src/empath/api.py	2026-12-12 13:18:10.758445436 +0000
+@@ -128,7 +128,7 @@
+                 for item in provider:
+                     item.shutdown()
+ 
+-    app = FastAPI(title="Empath", version="0.13.0", lifespan=lifespan)
++    app = FastAPI(title="Empath", version="0.13.1", lifespan=lifespan)
+     app.add_middleware(RequestTelemetry)
+     app.state.checkpointer = None
+     active = set()
+diff -ru '--exclude=docs' '--exclude=__pycache__' empath-iteration-12a/src/empath/config.py empath-iteration-12a.1/src/empath/config.py
+--- empath-iteration-12a/src/empath/config.py	2026-12-11 19:33:44.000000000 +0000
++++ empath-iteration-12a.1/src/empath/config.py	2026-12-12 13:18:10.756836863 +0000
+@@ -20,7 +20,7 @@
+ class ModelConfig(BaseModel):
+     model_config = ConfigDict(extra="forbid")
+ 
+-    provider: Literal["openai", "openai_compatible"]
++    provider: Literal["openai", "openai_compatible", "moonshot"]
+     name: str = Field(min_length=1)
+     base_url: str | None = None
+     api_key_env: str = Field(min_length=1)
+@@ -28,11 +28,15 @@
+ 
+     @model_validator(mode="after")
+     def validate_endpoint(self):
+-        if self.provider == "openai_compatible" and not self.base_url:
++        if self.provider in ("openai_compatible", "moonshot") and not self.base_url:
+             raise ValueError("base_url required")
+         if self.provider == "openai" and self.base_url is not None:
+             raise ValueError("use openai_compatible for custom endpoints")
+         allowed = {"temperature", "timeout", "max_retries", "max_tokens"}
++        if self.provider == "moonshot":
++            allowed.add("reasoning_effort")
++            if self.parameters.get("reasoning_effort", "low") not in ("low", "high", "max"):
++                raise ValueError("invalid Moonshot reasoning_effort")
+         if self.parameters.keys() - allowed:
+             raise ValueError("unsupported model parameters")
+         if self.parameters.get("max_retries", 0) != 0:
+diff -ru '--exclude=docs' '--exclude=__pycache__' empath-iteration-12a/src/empath/deployment.py empath-iteration-12a.1/src/empath/deployment.py
+--- empath-iteration-12a/src/empath/deployment.py	2026-12-11 19:42:57.000000000 +0000
++++ empath-iteration-12a.1/src/empath/deployment.py	2026-12-12 13:18:10.757417357 +0000
+@@ -43,6 +43,12 @@
+     if not key:
+         return False
+     base = (model.base_url or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
++    if getattr(model, "provider", None) == "moonshot":
++        # The list endpoint was verified on the user's actual account.
++        with httpx.Client(timeout=3, follow_redirects=False, trust_env=False) as client:
++            response = client.get(base + "/models", headers={"Authorization": "Bearer " + key})
++            response.raise_for_status()
++            return any(item.get("id") == model.name for item in response.json()["data"])
+     return http_ok(base + "/models/" + quote(model.name, safe=""),
+                    headers={"Authorization": "Bearer " + key})
+ 
+diff -ru '--exclude=docs' '--exclude=__pycache__' empath-iteration-12a/src/empath/llm/factory.py empath-iteration-12a.1/src/empath/llm/factory.py
+--- empath-iteration-12a/src/empath/llm/factory.py	2026-12-11 18:53:20.000000000 +0000
++++ empath-iteration-12a.1/src/empath/llm/factory.py	2026-12-12 13:18:10.757272840 +0000
+@@ -15,6 +15,13 @@
+         raise ConfigError(f"Missing credential variable: {config.api_key_env}")
+     parameters = {"timeout": 30, "max_tokens": 2000, **config.parameters}
+     parameters["max_retries"] = 0
++    if config.provider == "moonshot":
++        from langchain_moonshot import ChatMoonshot
++
++        parameters.setdefault("reasoning_effort", "low")
++        return ChatMoonshot(
++            model=config.name, base_url=config.base_url, api_key=key, **parameters
++        )
+     if config.provider == "openai_compatible":
+         from langchain_openai import ChatOpenAI
+ 
+Only in empath-iteration-12a.1/tests: test_kimi.py

@@ -1,0 +1,857 @@
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/.env.example empath-iteration-12a.2/.env.example
+--- empath-iteration-12a.1/.env.example	2026-12-12 13:18:10.000000000 +0000
++++ empath-iteration-12a.2/.env.example	2026-12-12 14:17:53.347496816 +0000
+@@ -41,3 +41,8 @@
+ KIMI_API_KEY=
+ KIMI_REASONING_EFFORT=low
+ # EMPATH_CONFIG=configs/nimbusdesk-kimi.yml
++
++# Local dense embeddings (choose these INSTEAD of the default EMPATH_CONFIG):
++# COMPOSE_FILE=compose.yml:compose.embeddings.yml
++# EMPATH_CONFIG=configs/nimbusdesk-kimi-local.yml
++# No OpenAI API key required for this profile. Model and revision are pinned in YAML.
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/CHANGELOG.md empath-iteration-12a.2/CHANGELOG.md
+--- empath-iteration-12a.1/CHANGELOG.md	2026-12-12 13:18:47.000000000 +0000
++++ empath-iteration-12a.2/CHANGELOG.md	2026-12-12 14:25:26.279808759 +0000
+@@ -101,3 +101,11 @@
+ 
+ - Moonshot provider, Kimi profile, metadata listing probe and 12 new regression cases.
+ - 120 passed, 9 skipped; full deployment pending.
++
++## 0.13.2 — Iteration 12a.2: Local Embedding Provider
++
++- Opt-in local BGE-M3 dense CPU service, pinned model revision, normalized 1024-dimensional vectors, private Compose overlay and weight cache.
++- RAG and long-term memory use the same local HTTP client without OpenAI credentials; legacy OpenAI factory and fingerprints preserved.
++- Atomic RAG reindex on changed fingerprint; explicit per-owner memory rebuild using existing dimension-agnostic tables.
++- Local embedding readiness and synthetic real-model smoke command; safe deployment stage/exception class diagnostics; metadata-only embedding spans.
++- 21 additional local cases, extended existing DB transition tests; 141 passed, 9 skipped. Real model/containers/lock resolution not verified here.
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/Dockerfile empath-iteration-12a.2/Dockerfile
+--- empath-iteration-12a.1/Dockerfile	2026-12-11 19:42:57.000000000 +0000
++++ empath-iteration-12a.2/Dockerfile	2026-12-12 14:20:10.398649462 +0000
+@@ -28,6 +28,8 @@
+ USER root
+ RUN uv sync --locked
+ COPY tests/ tests/
++COPY embedding_service/ embedding_service/
++COPY compose.yml compose.embeddings.yml ./
+ USER 10001:10001
+ CMD ["pytest", "-q", "-rs", "-p", "no:cacheprovider"]
+ 
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/Makefile empath-iteration-12a.2/Makefile
+--- empath-iteration-12a.1/Makefile	2026-12-11 19:43:28.000000000 +0000
++++ empath-iteration-12a.2/Makefile	2026-12-12 14:22:32.390581033 +0000
+@@ -51,7 +51,8 @@
+ 
+ up: ensure-lock
+ 	docker compose build empath
+-	docker compose up -d --wait --wait-timeout 300
++	@if docker compose config --services | grep -qx embeddings; then docker compose build embeddings; fi
++	docker compose up -d --wait --wait-timeout 900
+ 
+ health:
+ 	docker compose exec -T empath python -m empath.deployment health
+@@ -59,6 +60,7 @@
+ seed: ensure-lock
+ 	docker compose build seed
+ 	docker compose up -d --wait postgres
++	@if docker compose config --services | grep -qx embeddings; then docker compose up -d --build --wait --wait-timeout 900 embeddings; fi
+ 	docker compose run --rm seed
+ 
+ down:
+@@ -78,3 +80,7 @@
+ clean:
+ 	@test "$(CONFIRM)" = "yes" || (echo 'Destroys this project volumes. Use make clean CONFIRM=yes'; exit 1)
+ 	docker compose --profile test down --volumes --remove-orphans
++
++.PHONY: embedding-check
++embedding-check:
++	docker compose exec -T embeddings python smoke.py
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/README.md empath-iteration-12a.2/README.md
+--- empath-iteration-12a.1/README.md	2026-12-12 13:18:47.000000000 +0000
++++ empath-iteration-12a.2/README.md	2026-12-12 14:25:26.275160817 +0000
+@@ -1,3 +1,78 @@
++# Empath 2.0 — Iteration 12a.2 (0.13.2): Kimi + local BGE-M3
++
++## Current quick start (macOS/Linux, Docker Desktop / Compose v2)
++
++The 12a.1 stack built successfully on the user's Mac, but `seed` failed with OpenAI HTTP 429 (`You have no credits remaining`). This version adds an opt-in local CPU embedding service for both RAG and long-term memory; the Kimi generation profile and original OpenAI profiles remain available. No OpenAI API key or account balance is required for the new profile. Kimi generation still uses a paid cloud API; retrieved facts and documents may be sent to Kimi in prompts. Use synthetic data.
++
++### Upgrade from 12a.1
++
++Stop the old project from its directory with `docker compose down` (no `-v`). Back up important state before upgrading. Extract 12a.2 alongside 12a.1. In the new directory, **do not overwrite the old directory or delete volumes**. Copy your existing `.env` rather than printing keys. Keep the existing POSTGRES_PASSWORD and auth mapping. If no previous deployment, use `cp .env.example .env`, fill `KIMI_API_KEY` and `EMPATH_AUTH_TOKENS` (opaque random token, Alice / aurora / user), then select the new profile.
++
++```bash
++# Run inside empath-iteration-12a.2; prior directory is assumed to be a sibling.
++cp ../empath-iteration-12a.1/.env .env
++chmod 600 .env
++unset EMPATH_CONFIG COMPOSE_FILE
++# macOS: remove old active assignments without printing secrets.
++sed -i '' -E '/^[[:space:]]*(export[[:space:]]+)?(EMPATH_CONFIG|COMPOSE_FILE)[[:space:]]*=/d' .env
++printf '\nCOMPOSE_FILE=compose.yml:compose.embeddings.yml\nEMPATH_CONFIG=configs/nimbusdesk-kimi-local.yml\n' >> .env
++```
++
++On Linux use `sed -i -E` rather than `sed -i '' -E`. These commands assume ordinary one-line dotenv assignments. Make sure `KIMI_MODEL=kimi-k3`, `KIMI_BASE_URL=https://api.moonshot.ai/v1`, `KIMI_REASONING_EFFORT=low`, `KIMI_API_KEY` and existing auth/password remain set. `OPENAI_API_KEY` and `EMBEDDING_MODEL` may be removed (or left empty) for this profile: the local model identity and dimension are fixed in the profile. Avoid duplicate active assignments and conflicting exported variables. Compose reads `COMPOSE_FILE` from `.env` on macOS/Linux (colon-separated paths); shell variables have priority.
++
++```bash
++grep -E '^(EMPATH_CONFIG|COMPOSE_FILE|KIMI_MODEL|KIMI_REASONING_EFFORT)=' .env
++docker compose config --services
++```
++
++Expect the service `embeddings` in addition to `postgres`, `jaeger`, `nimbusdesk`, `seed`, `empath` (test-profile services may also be listed). No secrets are printed. On the first build allow network access to Debian, PyPI, PyTorch CPU wheels, Docker registries and Hugging Face. BGE-M3 dense safetensors weights are about 2.27 GB, excluding packages and cache overhead. As a starting estimate allow several GB of Docker RAM (e.g. 8 GB if the host has sufficient RAM) and at least 8–10 GB free disk; actual resources and startup duration are unmeasured. Linux amd64 and arm64 build branches are provided, but not tested here. The Python version remains 3.13.5 for both app and embeddings.
++
++### Phase 1: boot only the embedding model
++
++```bash
++docker compose up -d --build --wait --wait-timeout 900 embeddings
++make embedding-check
++```
++
++A successful smoke check reports `status: ok`, model `BAAI/bge-m3`, revision `9a0624b896d81da7492a910ffa53731274b6cf3d`, `dimensions: 1024`, `vector_count: 3`, and two example cosine scores. It verifies nonzero finite unit vectors and exact metadata; the rank of one relevant pair is reported rather than used as a quality gate. This is actual CPU inference against synthetic Russian/English examples, not a full retrieval benchmark. Check failure logs with `docker compose logs --tail=100 embeddings`; if still downloading, inspect the logs before retrying. Do not remove the cache volume. `make embedding-check` requires the local overlay and running container.
++
++### Phase 2: start the full project
++
++```bash
++make lock
++make up
++docker compose ps -a
++make health
++```
++
++`seed` waits for PostgreSQL and the local encoder health, builds a new index if the fingerprint changed, and must exit 0. `empath` starts after successful seed, healthy NimbusDesk/PostgreSQL/encoder, and started Jaeger. `make health` includes `rag_embeddings` and `memory_embeddings` metadata checks; LLM metadata is separately reported, not proof of generation. `uv.lock` is not shipped; your 12a.1 lock was generated successfully but is not available in this package. The app dependency list is unchanged, with the project version bumped. Regenerate the lock for 0.13.2, then preserve it. The separate embedding image pins direct package versions; its transitive dependencies and base image digests are not locked.
++
++```bash
++# Set EMPATH_TOKEN to the existing auth token privately, e.g. read -s in zsh/bash.
++curl -fsS -X POST http://127.0.0.1:8000/chat \
++  -H "Authorization: Bearer $EMPATH_TOKEN" -H 'Content-Type: application/json' \
++  -d '{"prompt":"Какой у нас текущий тариф?"}'
++curl -N -X POST http://127.0.0.1:8000/chat/stream \
++  -H "Authorization: Bearer $EMPATH_TOKEN" -H 'Content-Type: application/json' \
++  -d '{"prompt":"Как можно увеличить лимит хранилища?"}'
++```
++
++Swagger: http://127.0.0.1:8000/docs; Jaeger: http://127.0.0.1:16686. `make test` uses a disposable separate DB and fake provider responses, never paid Kimi calls. `make down` preserves the old and new named volumes. Do not use `make clean CONFIRM=yes` or `down -v` to troubleshoot.
++
++### Migration / rollback
++
++The existing schema uses unconstrained `vector` columns, not `vector(1536)`. No ALTER TABLE or destructive migration is required. RAG `seed` atomically replaces the whole snapshot on a changed embedding fingerprint. It will not compare new vectors against old ones. Existing facts remain in `memory_facts`; incompatible fingerprints are excluded from search. If there are old facts, run `POST /memory/rebuild` with the respective user's Bearer token to recompute that owner's non-deleted facts. Text, IDs, versions, conversations and NimbusDesk records are preserved; tombstones stay deleted. Rebuild uses the existing transaction and can be slow for large user stores. In the user's failed first seed, no successful index was reported, so an empty/rolled-back index is expected but not independently verified. Do not assume there are no old facts if the volume was reused.
++
++To switch back: stop the stack without `-v`, choose the original `EMPATH_CONFIG=configs/nimbusdesk-kimi.yml` and remove the active `COMPOSE_FILE` assignment (also unset exported values); configure a funded OpenAI embedding key and `EMBEDDING_MODEL=text-embedding-3-small`; rerun `make up` and rebuild any affected owners' facts. The previous index snapshot is not retained after a successful seed; rollback regenerates it. The local weight cache persists. No automatic fallback to a paid API is implemented.
++
++### Evidence and limits
++
++Python 3.13.5 local suite: 141 passed, 9 skipped. The new HTTP contract tests execute the real local service routes using a fake encoder and check both RAG and memory profile settings, batch ordering, dimensions, fingerprints and redacted errors. Four DB and five real SDK tests skipped. Docker CLI, model weights, real BGE-M3 inference, the embedding image dependency resolution and the full Kimi application are not verified here. User's earlier live Kimi, tool calling and Deep Agents smoke results are recorded in prior docs. Next run the Phase 1 command and examine output before proceeding. See `docs/ARCHITECTURE.md`, `docs/CHANGES.md`, `docs/TESTING.md`, `docs/iteration-12a.1-to-12a.2.diff`.
++
++---
++
++## Historical documentation (not the current launch instructions)
++
+ # Empath — Iteration 12a (0.13.0): Deployment & Integration
+ 
+ ## Docker Compose — current instructions (supersede all inherited instructions)
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/compose.embeddings.yml empath-iteration-12a.2/compose.embeddings.yml
+--- empath-iteration-12a.1/compose.embeddings.yml	1970-01-01 00:00:00.000000000 +0000
++++ empath-iteration-12a.2/compose.embeddings.yml	2026-12-12 14:17:52.851013632 +0000
+@@ -0,0 +1,28 @@
++# Opt-in overlay: COMPOSE_FILE=compose.yml:compose.embeddings.yml
++services:
++  embeddings:
++    image: empath-embeddings:0.13.2
++    build:
++      context: ./embedding_service
++    init: true
++    security_opt: ["no-new-privileges:true"]
++    cap_drop: [ALL]
++    environment:
++      EMBEDDING_THREADS: "2"
++    volumes:
++      - embedding_cache:/var/cache/huggingface
++    healthcheck:
++      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/v1/health', timeout=3)"]
++      interval: 5s
++      timeout: 5s
++      start_period: 300s
++      retries: 120
++    restart: unless-stopped
++  seed:
++    depends_on:
++      embeddings: {condition: service_healthy}
++  empath:
++    depends_on:
++      embeddings: {condition: service_healthy}
++volumes:
++  embedding_cache:
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/compose.yml empath-iteration-12a.2/compose.yml
+--- empath-iteration-12a.1/compose.yml	2026-12-12 13:18:10.000000000 +0000
++++ empath-iteration-12a.2/compose.yml	2026-12-12 14:17:52.665115513 +0000
+@@ -1,6 +1,6 @@
+ name: empath
+ x-app: &app
+-  image: empath:0.13.1
++  image: empath:0.13.2
+   build:
+     context: .
+     target: production
+@@ -91,7 +91,7 @@
+       retries: 30
+   tests:
+     profiles: [test]
+-    image: empath-test:0.13.1
++    image: empath-test:0.13.2
+     build: {context: ., target: test}
+     environment:
+       EMPATH_TEST_DATABASE_URL: postgresql://test:test_only@test-db:5432/test
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/configs/nimbusdesk-kimi-local.yml empath-iteration-12a.2/configs/nimbusdesk-kimi-local.yml
+--- empath-iteration-12a.1/configs/nimbusdesk-kimi-local.yml	1970-01-01 00:00:00.000000000 +0000
++++ empath-iteration-12a.2/configs/nimbusdesk-kimi-local.yml	2026-12-12 14:17:53.347194630 +0000
+@@ -0,0 +1,29 @@
++model:
++  provider: moonshot
++  name: ${KIMI_MODEL}
++  base_url: ${KIMI_BASE_URL}
++  api_key_env: KIMI_API_KEY
++  parameters:
++    reasoning_effort: ${KIMI_REASONING_EFFORT}
++    max_tokens: 2000
++agent:
++  system_prompt: prompts/nimbusdesk.md
++  tools: [search_knowledge, get_account, get_service_status, get_ticket, propose_ticket]
++rag:
++  embedding_provider: local
++  embedding_model: BAAI/bge-m3
++  api_key_env: null
++  base_url: http://embeddings:8080/v1
++  model_revision: 9a0624b896d81da7492a910ffa53731274b6cf3d
++  dimensions: 1024
++  top_k: 4
++  context_chars: 4000
++memory:
++  embedding_provider: local
++  embedding_model: BAAI/bge-m3
++  api_key_env: null
++  base_url: http://embeddings:8080/v1
++  model_revision: 9a0624b896d81da7492a910ffa53731274b6cf3d
++  dimensions: 1024
++  top_k: 4
++  context_chars: 3000
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/embedding_service/.dockerignore empath-iteration-12a.2/embedding_service/.dockerignore
+--- empath-iteration-12a.1/embedding_service/.dockerignore	1970-01-01 00:00:00.000000000 +0000
++++ empath-iteration-12a.2/embedding_service/.dockerignore	2026-12-12 14:22:32.544751898 +0000
+@@ -0,0 +1,6 @@
++__pycache__/
++**/__pycache__/
++*.pyc
++.env
++.env.*
++.git
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/embedding_service/Dockerfile empath-iteration-12a.2/embedding_service/Dockerfile
+--- empath-iteration-12a.1/embedding_service/Dockerfile	1970-01-01 00:00:00.000000000 +0000
++++ empath-iteration-12a.2/embedding_service/Dockerfile	2026-12-12 14:22:32.390275192 +0000
+@@ -0,0 +1,23 @@
++# syntax=docker/dockerfile:1
++FROM python:3.13.5-slim-bookworm
++ARG TARGETARCH
++ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 HF_HOME=/var/cache/huggingface \
++    HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_IMPLICIT_TOKEN=1 TOKENIZERS_PARALLELISM=false \
++    OMP_NUM_THREADS=2 MKL_NUM_THREADS=2
++WORKDIR /service
++RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libstdc++6 \
++    && rm -rf /var/lib/apt/lists/*
++COPY requirements.txt ./
++# Avoid pulling CUDA dependencies on x86; Linux ARM64 PyPI wheel is CPU-only.
++RUN if [ "$TARGETARCH" = "amd64" ]; then \
++      pip install --index-url https://download.pytorch.org/whl/cpu torch==2.7.1; \
++    elif [ "$TARGETARCH" = "arm64" ]; then \
++      pip install torch==2.7.1; \
++    else echo "Unsupported embedding architecture: $TARGETARCH" >&2; exit 1; fi \
++    && pip install -r requirements.txt \
++    && pip check \
++    && groupadd -g 10002 embeddings && useradd -u 10002 -g 10002 -m embeddings \
++    && mkdir -p /var/cache/huggingface && chown 10002:10002 /var/cache/huggingface
++COPY server.py smoke.py ./
++USER 10002:10002
++CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "1", "--no-access-log"]
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/embedding_service/requirements.txt empath-iteration-12a.2/embedding_service/requirements.txt
+--- empath-iteration-12a.1/embedding_service/requirements.txt	1970-01-01 00:00:00.000000000 +0000
++++ empath-iteration-12a.2/embedding_service/requirements.txt	2026-12-12 14:17:52.848473607 +0000
+@@ -0,0 +1,7 @@
++# Direct dependencies pinned. Transitive requirements are resolved at image build.
++fastapi==0.116.1
++uvicorn==0.35.0
++sentence-transformers==5.0.0
++transformers==4.53.3
++huggingface-hub==0.33.4
++sentencepiece==0.2.1
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/embedding_service/server.py empath-iteration-12a.2/embedding_service/server.py
+--- empath-iteration-12a.1/embedding_service/server.py	1970-01-01 00:00:00.000000000 +0000
++++ empath-iteration-12a.2/embedding_service/server.py	2026-12-12 14:22:32.390015561 +0000
+@@ -0,0 +1,100 @@
++"""Private CPU dense BGE-M3 inference; independent of Empath and its credentials."""
++
++import math
++import os
++from contextlib import asynccontextmanager
++from threading import Lock
++from typing import Annotated
++
++from fastapi import FastAPI, HTTPException, Request
++from fastapi.exceptions import RequestValidationError
++from fastapi.responses import JSONResponse
++from pydantic import BaseModel, ConfigDict, Field, StringConstraints
++
++MODEL = "BAAI/bge-m3"
++REVISION = "9a0624b896d81da7492a910ffa53731274b6cf3d"
++DIMENSIONS = 1024
++META = {"model": MODEL, "revision": REVISION, "dimensions": DIMENSIONS,
++        "encoding_profile": "dense-l2-max2048-v1"}
++LOCK = Lock()
++
++
++def load_encoder():
++    import torch
++    from huggingface_hub import snapshot_download
++    from sentence_transformers import SentenceTransformer
++
++    torch.set_num_threads(int(os.environ.get("EMBEDDING_THREADS", "2")))
++    # Download only dense, safetensors weights and required tokenizer/config files.
++    # No sparse/ColBERT weights or remote Python code.
++    snapshot = snapshot_download(
++        MODEL, revision=REVISION, token=False,
++        allow_patterns=["*.json", "1_Pooling/*.json", "model.safetensors", "sentencepiece.bpe.model"],
++    )
++    model = SentenceTransformer(snapshot, device="cpu", trust_remote_code=False,
++                                local_files_only=True, model_kwargs={"use_safetensors": True})
++    # Empath accepts at most 4000 characters; bound sequence length for CPU inference.
++    # Some unusually token-dense inputs can be truncated to 2048 tokens.
++    model.max_seq_length = 2048
++    if model.get_sentence_embedding_dimension() != DIMENSIONS:
++        raise RuntimeError("Unexpected embedding dimension")
++    return model
++
++
++def encode(model, texts):
++    with LOCK:
++        vectors = model.encode(texts, batch_size=4, normalize_embeddings=True,
++                               convert_to_numpy=True, show_progress_bar=False).tolist()
++    if len(vectors) != len(texts):
++        raise ValueError("Unexpected embedding count")
++    for values in vectors:
++        if (len(values) != DIMENSIONS or not all(math.isfinite(v) for v in values)
++                or not any(values)):
++            raise ValueError("Invalid embedding")
++    return vectors
++
++
++@asynccontextmanager
++async def lifespan(app):
++    app.state.encoder = load_encoder()
++    encode(app.state.encoder, ["ready"])
++    yield
++
++
++app = FastAPI(title="Empath local dense embeddings", lifespan=lifespan,
++              docs_url=None, redoc_url=None, openapi_url=None)
++
++
++@app.exception_handler(RequestValidationError)
++async def validation_error(request: Request, exc: RequestValidationError):
++    # Default FastAPI validation payloads can echo submitted user facts.
++    return JSONResponse(status_code=422, content={"detail": "Invalid embedding request"})
++
++
++Text = Annotated[str, StringConstraints(min_length=1, max_length=4000)]
++
++
++class EmbeddingRequest(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++    model: str
++    revision: str
++    input: list[Text] = Field(min_length=1, max_length=8)
++
++
++@app.get("/v1/health")
++def health():
++    return {"status": "ok", **META}
++
++
++@app.post("/v1/embeddings")
++def embeddings(body: EmbeddingRequest):
++    if body.model != MODEL or body.revision != REVISION or any(not t.strip() for t in body.input):
++        raise HTTPException(400, "Unsupported model or input")
++    try:
++        vectors = encode(app.state.encoder, body.input)
++    except Exception:
++        raise HTTPException(503, "Embedding inference unavailable") from None
++    return {"object": "list", **META, "data": [
++        {"object": "embedding", "index": i, "embedding": values}
++        for i, values in enumerate(vectors)
++    ]}
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/embedding_service/smoke.py empath-iteration-12a.2/embedding_service/smoke.py
+--- empath-iteration-12a.1/embedding_service/smoke.py	1970-01-01 00:00:00.000000000 +0000
++++ empath-iteration-12a.2/embedding_service/smoke.py	2026-12-12 14:22:32.543757545 +0000
+@@ -0,0 +1,46 @@
++"""Run against the real, running local model; synthetic inputs only."""
++
++import json
++import math
++from urllib.request import Request, urlopen
++
++from server import META, MODEL, REVISION
++
++BASE = "http://127.0.0.1:8080/v1"
++
++
++def main():
++    with urlopen(BASE + "/health", timeout=5) as response:
++        health = json.load(response)
++    if health != {"status": "ok", **META}:
++        raise RuntimeError("Wrong embedding service metadata")
++    texts = ["Как изменить тариф облачного сервиса?",
++             "To change your subscription plan, open the billing settings.",
++             "A recipe for a chocolate cake with butter and eggs."]
++    request = Request(BASE + "/embeddings", method="POST",
++                      headers={"Content-Type": "application/json"},
++                      data=json.dumps({"model": MODEL, "revision": REVISION, "input": texts}).encode())
++    with urlopen(request, timeout=60) as response:
++        payload = json.load(response)
++    if any(payload.get(k) != v for k, v in META.items()):
++        raise RuntimeError("Wrong embedding response metadata")
++    if len(payload["data"]) != len(texts):
++        raise RuntimeError("Wrong embedding count")
++    vectors = []
++    for i, row in enumerate(payload["data"]):
++        values = row["embedding"]
++        if (row["index"] != i or len(values) != META["dimensions"]
++                or not all(math.isfinite(x) for x in values)
++                or not math.isclose(math.sqrt(sum(x * x for x in values)), 1.0, abs_tol=0.001)):
++            raise RuntimeError("Invalid dense vector")
++        vectors.append(values)
++    related = sum(a * b for a, b in zip(vectors[0], vectors[1]))
++    unrelated = sum(a * b for a, b in zip(vectors[0], vectors[2]))
++    print(json.dumps({"status": "ok", **META, "vector_count": len(vectors),
++                      "related_cosine": round(related, 5), "unrelated_cosine": round(unrelated, 5),
++                      "related_ranked_higher": related > unrelated}, ensure_ascii=False))
++    # This sanity check is not a quality evaluation: report ranking, do not set a quality gate.
++
++
++if __name__ == "__main__":
++    main()
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/pyproject.toml empath-iteration-12a.2/pyproject.toml
+--- empath-iteration-12a.1/pyproject.toml	2026-12-12 13:18:10.000000000 +0000
++++ empath-iteration-12a.2/pyproject.toml	2026-12-12 14:17:52.664553968 +0000
+@@ -1,6 +1,6 @@
+ [project]
+ name = "empath"
+-version = "0.13.1"
++version = "0.13.2"
+ description = "Minimal Empath agent application scaffold"
+ requires-python = ">=3.13,<3.14"
+ dependencies = [
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/src/empath/api.py empath-iteration-12a.2/src/empath/api.py
+--- empath-iteration-12a.1/src/empath/api.py	2026-12-12 13:18:10.000000000 +0000
++++ empath-iteration-12a.2/src/empath/api.py	2026-12-12 14:17:52.665628776 +0000
+@@ -128,7 +128,7 @@
+                 for item in provider:
+                     item.shutdown()
+ 
+-    app = FastAPI(title="Empath", version="0.13.1", lifespan=lifespan)
++    app = FastAPI(title="Empath", version="0.13.2", lifespan=lifespan)
+     app.add_middleware(RequestTelemetry)
+     app.state.checkpointer = None
+     active = set()
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/src/empath/config.py empath-iteration-12a.2/src/empath/config.py
+--- empath-iteration-12a.1/src/empath/config.py	2026-12-12 13:18:10.000000000 +0000
++++ empath-iteration-12a.2/src/empath/config.py	2026-12-12 14:22:32.389143808 +0000
+@@ -4,12 +4,14 @@
+ import re
+ from pathlib import Path
+ from typing import Literal
++from urllib.parse import urlsplit
+ 
+ import yaml
+ from dotenv import load_dotenv
+ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+ 
+ ROOT = Path(__file__).resolve().parents[2]
++LOCAL_EMBEDDING_PROFILE = "dense-l2-max2048-v1"
+ VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+ 
+ 
+@@ -93,13 +95,31 @@
+ class RagConfig(BaseModel):
+     model_config = ConfigDict(extra="forbid")
+ 
++    embedding_provider: Literal["openai", "local"] = "openai"
+     embedding_model: str = Field(min_length=1)
+-    api_key_env: str = "OPENAI_API_KEY"
++    api_key_env: str | None = "OPENAI_API_KEY"
+     base_url: str | None = None
++    model_revision: str | None = None
+     dimensions: int = Field(default=1536, ge=1, le=4096)
+     top_k: int = Field(default=4, ge=1, le=20)
+     context_chars: int = Field(default=4000, ge=100, le=20000)
+ 
++    @model_validator(mode="after")
++    def validate_embeddings(self):
++        if self.embedding_provider == "local":
++            if self.api_key_env is not None:
++                raise ValueError("local embeddings require api_key_env: null")
++            if not self.model_revision or not re.fullmatch(r"[0-9a-f]{40}", self.model_revision):
++                raise ValueError("local embeddings require a pinned model revision")
++            endpoint = urlsplit(self.base_url or "")
++            if (endpoint.scheme not in ("http", "https") or not endpoint.hostname
++                    or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment
++                    or not endpoint.path.rstrip("/").endswith("/v1")):
++                raise ValueError("local embeddings require an HTTP(S) /v1 endpoint")
++        elif not self.api_key_env or self.model_revision is not None:
++            raise ValueError("OpenAI embeddings require a credential variable and no model revision")
++        return self
++
+ 
+ class AppConfig(BaseModel):
+     model_config = ConfigDict(extra="forbid")
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/src/empath/deployment.py empath-iteration-12a.2/src/empath/deployment.py
+--- empath-iteration-12a.1/src/empath/deployment.py	2026-12-12 13:18:10.000000000 +0000
++++ empath-iteration-12a.2/src/empath/deployment.py	2026-12-12 14:17:52.664430432 +0000
+@@ -54,17 +54,26 @@
+ 
+ 
+ def readiness(cfg):
+-    return {
++    results = {
+         "empath": check(lambda: http_ok("http://127.0.0.1:8000/health")),
+         "postgres_and_index": check(lambda: database_ready(cfg)),
+         "nimbusdesk": check(lambda: http_ok(os.getenv("NIMBUS_URL", "http://nimbusdesk:8001") + "/health")),
+     }
++    for name in ("rag", "memory"):
++        settings = getattr(cfg, name, None)
++        if getattr(settings, "embedding_provider", None) == "local":
++            from empath.embeddings import LocalEmbeddings
++
++            results[name + "_embeddings"] = check(lambda: LocalEmbeddings(settings).ready())
++    return results
+ 
+ 
+ def main():
++    stage = "config"
+     try:
+         cfg = config()
+         mode = sys.argv[1]
++        stage = mode
+         if mode == "seed":
+             if cfg.rag is None:
+                 raise ValueError("RAG required for NimbusDesk")
+@@ -83,8 +92,10 @@
+             results["llm_metadata"] = check(lambda: model_ready(cfg))
+         print(json.dumps(results))
+         return 0 if ok else 1
+-    except Exception:
+-        print("Deployment check failed; verify configuration and dependencies.", file=sys.stderr)
++    except Exception as exc:
++        # Never log exception bodies (provider responses may contain credentials or text).
++        print(f"Deployment check failed at {stage}: {type(exc).__name__}; "
++              "verify configuration and dependencies.", file=sys.stderr)
+         return 1
+ 
+ 
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/src/empath/embeddings.py empath-iteration-12a.2/src/empath/embeddings.py
+--- empath-iteration-12a.1/src/empath/embeddings.py	1970-01-01 00:00:00.000000000 +0000
++++ empath-iteration-12a.2/src/empath/embeddings.py	2026-12-12 14:22:32.389602399 +0000
+@@ -0,0 +1,66 @@
++"""Bounded HTTP client for the private local dense embedding service."""
++
++import math
++
++import httpx
++
++from empath.config import LOCAL_EMBEDDING_PROFILE
++from empath.observability import span
++
++
++class LocalEmbeddings:
++    """Use raw strings (not OpenAI/tiktoken token IDs); no credentials or fallback."""
++
++    def __init__(self, config):
++        self.config = config
++        self.base_url = config.base_url.rstrip("/")
++
++    def _matches(self, data):
++        return (data.get("model") == self.config.embedding_model
++                and data.get("revision") == self.config.model_revision
++                and data.get("dimensions") == self.config.dimensions
++                and data.get("encoding_profile") == LOCAL_EMBEDDING_PROFILE)
++
++    def ready(self):
++        with httpx.Client(timeout=3, trust_env=False, follow_redirects=False) as client:
++            response = client.get(self.base_url + "/health")
++            response.raise_for_status()
++            data = response.json()
++        return data.get("status") == "ok" and self._matches(data)
++
++    def embed_documents(self, texts):
++        if not isinstance(texts, list) or any(
++            not isinstance(text, str) or not text.strip() or len(text) > 4000 for text in texts
++        ):
++            raise ValueError("Invalid local embedding input")
++        result = []
++        # Small batches keep CPU peak memory bounded on laptops.
++        with httpx.Client(timeout=httpx.Timeout(30, connect=5), trust_env=False,
++                          follow_redirects=False) as client:
++            for offset in range(0, len(texts), 8):
++                batch = texts[offset:offset + 8]
++                with span("embedding.local", **{"embedding.batch_size": len(batch)}):
++                    response = client.post(self.base_url + "/embeddings", json={
++                        "model": self.config.embedding_model, "input": batch,
++                        "revision": self.config.model_revision,
++                    })
++                    response.raise_for_status()
++                    data = response.json()
++                    if not self._matches(data):
++                        raise ValueError("Local embedding model mismatch")
++                    rows = data.get("data")
++                    if not isinstance(rows, list) or len(rows) != len(batch):
++                        raise ValueError("Local embedding count mismatch")
++                    for i, row in enumerate(rows):
++                        if row.get("index") != i:
++                            raise ValueError("Local embedding index mismatch")
++                        values = row.get("embedding")
++                        if (not isinstance(values, list) or len(values) != self.config.dimensions
++                                or not all(type(v) in (float, int) and math.isfinite(v) for v in values)
++                                or not any(values)):
++                            raise ValueError("Invalid local embedding vector")
++                        result.append(values)
++        return result
++
++    def embed_query(self, text):
++        return self.embed_documents([text])[0]
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/src/empath/rag.py empath-iteration-12a.2/src/empath/rag.py
+--- empath-iteration-12a.1/src/empath/rag.py	2026-12-11 19:15:10.000000000 +0000
++++ empath-iteration-12a.2/src/empath/rag.py	2026-12-12 14:22:32.389930273 +0000
+@@ -11,7 +11,7 @@
+ 
+ from pydantic import BaseModel, Field, model_validator
+ 
+-from empath.config import ConfigError, RagConfig, ROOT, load_config
++from empath.config import ConfigError, LOCAL_EMBEDDING_PROFILE, RagConfig, ROOT, load_config
+ 
+ 
+ class Document(BaseModel):
+@@ -57,6 +57,10 @@
+ 
+ 
+ def embedding(config):
++    if config.embedding_provider == "local":
++        from empath.embeddings import LocalEmbeddings
++
++        return LocalEmbeddings(config)
+     from langchain_openai import OpenAIEmbeddings
+ 
+     key = os.environ.get(config.api_key_env)
+@@ -79,7 +83,11 @@
+ 
+ 
+ def fingerprint(config):
+-    return json.dumps([config.embedding_model, config.base_url, config.dimensions])
++    # Preserve the original fingerprint for existing OpenAI indexes and facts.
++    legacy = [config.embedding_model, config.base_url, config.dimensions]
++    if getattr(config, "embedding_provider", "openai") == "local":
++        return json.dumps(["local", LOCAL_EMBEDDING_PROFILE, *legacy, config.model_revision])
++    return json.dumps(legacy)
+ 
+ 
+ def connect():
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/tests/test_local_embeddings.py empath-iteration-12a.2/tests/test_local_embeddings.py
+--- empath-iteration-12a.1/tests/test_local_embeddings.py	1970-01-01 00:00:00.000000000 +0000
++++ empath-iteration-12a.2/tests/test_local_embeddings.py	2026-12-12 14:22:32.390694524 +0000
+@@ -0,0 +1,151 @@
++"""No model weights or paid API calls are needed for these contract tests."""
++
++import importlib.util
++import json
++from contextlib import nullcontext
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import MagicMock
++
++import httpx
++import pytest
++import yaml
++from fastapi.testclient import TestClient
++from pydantic import ValidationError
++
++from empath import deployment, rag
++from empath.config import ROOT, RagConfig, load_config
++from empath.embeddings import LocalEmbeddings
++
++SPEC = importlib.util.spec_from_file_location("local_embedding_server", ROOT / "embedding_service/server.py")
++server = importlib.util.module_from_spec(SPEC)
++SPEC.loader.exec_module(server)
++
++
++def settings(**kwargs):
++    return RagConfig(**{
++        "embedding_provider": "local", "embedding_model": server.MODEL,
++        "model_revision": server.REVISION, "dimensions": server.DIMENSIONS,
++        "api_key_env": None, "base_url": "http://embeddings:8080/v1", **kwargs,
++    })
++
++
++def test_local_profile_without_openai(monkeypatch):
++    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
++    monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
++    for key, value in {"KIMI_MODEL": "kimi-k3", "KIMI_BASE_URL": "https://api.moonshot.ai/v1",
++                       "KIMI_REASONING_EFFORT": "low"}.items():
++        monkeypatch.setenv(key, value)
++    cfg = load_config(Path("configs/nimbusdesk-kimi-local.yml"))
++    assert cfg.model.provider == "moonshot"
++    for setting in (cfg.rag, cfg.memory):
++        assert setting.api_key_env is None
++        assert setting.embedding_provider == "local"
++        assert setting.embedding_model == server.MODEL
++        assert setting.model_revision == server.REVISION
++        assert setting.dimensions == server.DIMENSIONS
++        assert isinstance(rag.embedding(setting), LocalEmbeddings)
++
++
++@pytest.mark.parametrize("override", [{"api_key_env": "OPENAI_API_KEY"}, {"model_revision": "main"},
++                                       {"base_url": None}, {"base_url": "http://u:p@embeddings/v1"},
++                                       {"base_url": "http://embeddings:8080/health"}])
++def test_invalid_local_configuration(override):
++    with pytest.raises(ValidationError):
++        settings(**override)
++
++
++def test_fingerprint_keeps_old_indexes_and_separates_revision():
++    old = RagConfig(embedding_model="text-embedding-3-small")
++    assert rag.fingerprint(old) == json.dumps(["text-embedding-3-small", None, 1536])
++    new = settings()
++    assert rag.fingerprint(new) != rag.fingerprint(old)
++    assert rag.fingerprint(new) != rag.fingerprint(settings(model_revision="a" * 40))
++    assert rag.fingerprint(new) != rag.fingerprint(settings(dimensions=512))
++
++
++class FakeEncoder:
++    def __init__(self):
++        self.calls = []
++
++    def encode(self, texts, **kwargs):
++        self.calls.append((texts, kwargs))
++        return SimpleNamespace(tolist=lambda: [[1.0] + [0.0] * (server.DIMENSIONS - 1) for _ in texts])
++
++
++def test_http_contract_batches_and_query(monkeypatch):
++    model = FakeEncoder()
++    monkeypatch.setattr(server, "load_encoder", lambda: model)
++    with TestClient(server.app) as client:
++        monkeypatch.setattr(httpx, "Client", lambda **kw: nullcontext(client))
++        adapter = rag.embedding(settings())
++        assert adapter.ready()
++        assert len(adapter.embed_documents(["Документ"] * 10)) == 10
++        assert len(adapter.embed_query("Запрос")) == 1024
++        assert [len(texts) for texts, _ in model.calls] == [1, 8, 2, 1]
++        assert model.calls[-1][1]["normalize_embeddings"] is True
++
++
++@pytest.mark.parametrize("change", [
++    {"revision": "other"}, {"dimensions": 2}, {"encoding_profile": "other"}, {"data": []},
++    {"data": [{"index": 1, "embedding": [1.0] * 1024}]},
++    {"data": [{"index": 0, "embedding": [1.0]}]},
++    {"data": [{"index": 0, "embedding": [0.0] * 1024}]},
++    {"data": [{"index": 0, "embedding": ["1"] * 1024}]},
++])
++def test_adapter_rejects_bad_response(monkeypatch, change):
++    client = MagicMock()
++    response = client.__enter__.return_value.post.return_value
++    response.json.return_value = {**server.META, "data": [{"index": 0, "embedding": [1.0] * 1024}], **change}
++    monkeypatch.setattr(httpx, "Client", lambda **kw: client)
++    with pytest.raises(ValueError):
++        LocalEmbeddings(settings()).embed_query("query")
++
++
++def test_server_validation_does_not_echo_private_input(monkeypatch):
++    monkeypatch.setattr(server, "load_encoder", FakeEncoder)
++    with TestClient(server.app) as client:
++        data = {"model": server.MODEL, "revision": server.REVISION, "input": ["secret" * 1000]}
++        response = client.post("/v1/embeddings", json=data)
++        assert response.status_code == 422 and "secret" not in response.text
++        data.update(input=["private"], revision="other")
++        assert client.post("/v1/embeddings", json=data).status_code == 400
++
++
++def test_server_inference_errors_are_safe(monkeypatch):
++    model = FakeEncoder()
++    monkeypatch.setattr(server, "load_encoder", lambda: model)
++    with TestClient(server.app) as client:
++        def fail(*args, **kwargs):
++            raise RuntimeError("private input")
++        monkeypatch.setattr(model, "encode", fail)
++        response = client.post("/v1/embeddings", json={"model": server.MODEL,
++            "revision": server.REVISION, "input": ["text"]})
++        assert response.status_code == 503 and "private" not in response.text
++
++
++def test_readiness_checks_local_provider(monkeypatch):
++    cfg = SimpleNamespace(rag=settings(), memory=settings())
++    monkeypatch.setattr(deployment, "http_ok", lambda url: True)
++    monkeypatch.setattr(deployment, "database_ready", lambda cfg: True)
++    monkeypatch.setattr(LocalEmbeddings, "ready", lambda self: False)
++    result = deployment.readiness(cfg)
++    assert not result["rag_embeddings"] and not result["memory_embeddings"]
++
++
++def test_overlay_network_and_dependencies():
++    spec = yaml.safe_load((ROOT / "compose.embeddings.yml").read_text())
++    svc = spec["services"]
++    assert "ports" not in svc["embeddings"] and "env_file" not in svc["embeddings"]
++    assert "embedding_cache" in spec["volumes"]
++    assert all(svc[name]["depends_on"]["embeddings"]["condition"] == "service_healthy"
++               for name in ("seed", "empath"))
++
++
++def test_deployment_failure_reports_stage_not_secrets(monkeypatch, capsys):
++    def fail():
++        raise ValueError("private token")
++    monkeypatch.setattr(deployment, "config", fail)
++    assert deployment.main() == 1
++    error = capsys.readouterr().err
++    assert "config: ValueError" in error and "private token" not in error
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/tests/test_longterm.py empath-iteration-12a.2/tests/test_longterm.py
+--- empath-iteration-12a.1/tests/test_longterm.py	2026-12-11 19:08:32.000000000 +0000
++++ empath-iteration-12a.2/tests/test_longterm.py	2026-12-12 14:20:11.148666121 +0000
+@@ -141,6 +141,15 @@
+     changed = longterm.update(identity, fid, "new", 1, CFG)
+     assert changed["version"] == 2
+     assert longterm.search(identity, "query", CFG)[0]["content"] == "new"
++    new_cfg = RagConfig(embedding_provider="local", embedding_model="local-test",
++        api_key_env=None, base_url="http://embeddings:8080/v1",
++        model_revision="a" * 40, dimensions=3)
++    monkeypatch.setattr(longterm, "encode", lambda *args: "[1,0,0]")
++    assert longterm.search(identity, "query", new_cfg) == []
++    assert longterm.rebuild(identity, new_cfg) == {"rebuilt": 1}
++    assert longterm.search(identity, "query", new_cfg)[0]["version"] == 2
++    monkeypatch.setattr(longterm, "encode", lambda *args: "[1,0]")
++    assert longterm.search(identity, "query", CFG) == []
+     longterm.delete(identity, fid, 2)
+     assert longterm.rebuild(identity, CFG) == {"rebuilt": 0}
+     assert longterm.search(identity, "query", CFG) == []
+diff -ruN '--exclude=docs' '--exclude=__pycache__' '--exclude=.pytest_cache' empath-iteration-12a.1/tests/test_rag.py empath-iteration-12a.2/tests/test_rag.py
+--- empath-iteration-12a.1/tests/test_rag.py	2026-12-11 18:54:14.000000000 +0000
++++ empath-iteration-12a.2/tests/test_rag.py	2026-12-12 14:20:11.148489645 +0000
+@@ -106,6 +106,18 @@
+     admin = Identity(user_id='o', tenant_id='a', role='operator')
+     assert {x['document_id'] for x in search('query', cfg, user)['sources']} == {'public', 'private'}
+     assert {x['document_id'] for x in search('query', cfg, admin)['sources']} == {'public', 'private', 'operator'}
++    # New fingerprint triggers atomic full reindex, not ALTER or mixed dimensions.
++    from empath.config import ConfigError
++    changed_cfg = RagConfig(embedding_provider='local', embedding_model='local-test',
++        base_url='http://embeddings:8080/v1', api_key_env=None,
++        model_revision='a' * 40, dimensions=3)
++    model.embed_documents.side_effect = lambda texts: [[1, 0, 0] for _ in texts]
++    model.embed_query.return_value = [1, 0, 0]
++    seed(path, changed_cfg, include_restricted=True)
++    assert {x['document_id'] for x in search('query', changed_cfg, admin)['sources']} == {'public', 'private', 'operator'}
++    model.embed_query.return_value = [1, 0]
++    with pytest.raises(ConfigError, match='incompatible'):
++        search('query', cfg)
+ 
+ 
+ def test_tool_factory(tmp_path, monkeypatch):

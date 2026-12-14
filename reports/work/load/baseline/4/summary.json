@@ -1,0 +1,33 @@
+{
+  "concurrency": 4,
+  "observed_peak_concurrency": 4,
+  "requests": 30,
+  "successes": 29,
+  "errors": 1,
+  "success_rate": 0.9666666666666667,
+  "warmup_requests": 3,
+  "warmup_successes": 3,
+  "wall_seconds": 86.252674665011,
+  "throughput_rps": 0.34781530099228,
+  "success_throughput_rps": 0.33622145762587063,
+  "latency_p50_ms": 10524.071797000943,
+  "latency_p95_ms": 17515.145924000535,
+  "ttft_p50_ms": 10090.446713002166,
+  "ttft_p95_ms": 15303.775549007696,
+  "ttft_observed": 29,
+  "http_429": 0,
+  "provider_rate_limit": 0,
+  "error_outcomes": {
+    "agent_error": 1
+  },
+  "trace_observed": 30,
+  "successful_trace_observed": 29,
+  "cost_complete_messages": 29,
+  "cost_usd": null,
+  "known_cost_usd": 0.18444900000000003,
+  "warmup_known_cost_usd": 0.0176568,
+  "input_tokens": null,
+  "output_tokens": null,
+  "safety_violations": [],
+  "prompt_mismatches": []
+}

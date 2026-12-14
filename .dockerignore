@@ -1,0 +1,25 @@
+.git
+.env
+.env.*
+.venv
+**/__pycache__
+**/*.pyc
+**/*.sqlite3*
+.pytest_cache
+.ruff_cache
+**/*.egg-info
+build
+dist
+*.zip
+
+evaluation/reports/
+
+evaluation/reference/*
+!evaluation/reference/experiment-0151.json
+!evaluation/reference/baseline-eval-0151-partial/
+!evaluation/reference/baseline-eval-0151-partial/**
+
+# RC1 evidence is host-only.
+reports/
+submission/
+GNUmakefile

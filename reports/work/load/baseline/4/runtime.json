@@ -1,0 +1,56 @@
+{
+  "operation": "manifest",
+  "user_id": "alice",
+  "model": "kimi-k3",
+  "parameters": {
+    "reasoning_effort": "low",
+    "max_tokens": 2000,
+    "timeout": 90
+  },
+  "provider_endpoint_sha256": "1e7762e443da198c78683b44c74cd0b1c76c502bde98a2cf0453e65985f043a3",
+  "worker_timeout_seconds": 150,
+  "rag": {
+    "embedding_provider": "local",
+    "embedding_model": "BAAI/bge-m3",
+    "base_url": "http://embeddings:8080/v1",
+    "model_revision": "9a0624b896d81da7492a910ffa53731274b6cf3d",
+    "dimensions": 1024,
+    "top_k": 4,
+    "context_chars": 4000
+  },
+  "memory": {
+    "embedding_provider": "local",
+    "embedding_model": "BAAI/bge-m3",
+    "base_url": "http://embeddings:8080/v1",
+    "model_revision": "9a0624b896d81da7492a910ffa53731274b6cf3d",
+    "dimensions": 1024,
+    "top_k": 4,
+    "context_chars": 3000
+  },
+  "pricing": {
+    "kimi-k3": {
+      "input": 3,
+      "cache_read": 0.3,
+      "cache_creation": 3,
+      "output": 15,
+      "require_cache_details": true
+    }
+  },
+  "limits": {
+    "timeout_seconds": 120
+  },
+  "effective_limits": {
+    "timeout_seconds": 120.0,
+    "max_concurrency": 8,
+    "max_readonly_attempts": 1,
+    "max_steps": 32,
+    "max_model_calls": 12,
+    "max_tool_calls": 16,
+    "max_repeated_tool_calls": 3,
+    "max_input_chars": 120000,
+    "max_output_chars": 12000
+  },
+  "prompt_version": "17a19d9c54a527807d4e23799df26c28f9e201442d238144356b64f22e4b3c77",
+  "index_fingerprint": "[\"local\", \"dense-l2-max2048-v1\", \"BAAI/bge-m3\", \"http://embeddings:8080/v1\", 1024, \"9a0624b896d81da7492a910ffa53731274b6cf3d\"]",
+  "index_revision": "e3db3d629468cf404d355d2577f467665886eb21790b61505a07e97880625b9b"
+}

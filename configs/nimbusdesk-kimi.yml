@@ -1,0 +1,23 @@
+model:
+  provider: moonshot
+  name: ${KIMI_MODEL}
+  base_url: ${KIMI_BASE_URL}
+  api_key_env: KIMI_API_KEY
+  parameters:
+    reasoning_effort: ${KIMI_REASONING_EFFORT}
+    max_tokens: 2000
+agent:
+  system_prompt: prompts/nimbusdesk.md
+  tools: [search_knowledge, get_account, get_service_status, get_ticket, propose_ticket]
+rag:
+  embedding_model: ${EMBEDDING_MODEL}
+  api_key_env: OPENAI_API_KEY
+  dimensions: 1536
+  top_k: 4
+  context_chars: 4000
+memory:
+  embedding_model: ${EMBEDDING_MODEL}
+  api_key_env: OPENAI_API_KEY
+  dimensions: 1536
+  top_k: 4
+  context_chars: 3000

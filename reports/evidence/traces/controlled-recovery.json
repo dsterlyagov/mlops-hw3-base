@@ -1,0 +1,73 @@
+{
+  "kind": "controlled_readonly_recovery",
+  "model_attempts": 2,
+  "injected_status": 503,
+  "result": "ok",
+  "spans": [
+    {
+      "trace_id": "104a86705f21406af13ad9eab5896b57",
+      "span_id": "a99e2a688c67fea4",
+      "parent_span_id": "78119fb37becaecb",
+      "name": "llm.call",
+      "start_time_unix_nano": 1797273982021428132,
+      "duration_ms": 0.019584,
+      "attributes": {
+        "agent.attempt": 1,
+        "llm.model": "controlled-fake",
+        "llm.cost_status": "usage_unavailable",
+        "llm.outcome": "error",
+        "llm.error_type": "Transient"
+      },
+      "status": "ERROR"
+    },
+    {
+      "trace_id": "104a86705f21406af13ad9eab5896b57",
+      "span_id": "78119fb37becaecb",
+      "parent_span_id": "9c8bbb5bcc38d2b1",
+      "name": "agent.attempt",
+      "start_time_unix_nano": 1797273982021362216,
+      "duration_ms": 0.104125,
+      "attributes": {
+        "attempt": 1
+      },
+      "status": "ERROR"
+    },
+    {
+      "trace_id": "104a86705f21406af13ad9eab5896b57",
+      "span_id": "2f0c6fef73a987ed",
+      "parent_span_id": "a9c3e27272e96112",
+      "name": "llm.call",
+      "start_time_unix_nano": 1797273982276366299,
+      "duration_ms": 0.019084,
+      "attributes": {
+        "agent.attempt": 2,
+        "llm.model": "controlled-fake",
+        "llm.cost_status": "usage_unavailable",
+        "llm.outcome": "success"
+      },
+      "status": "UNSET"
+    },
+    {
+      "trace_id": "104a86705f21406af13ad9eab5896b57",
+      "span_id": "a9c3e27272e96112",
+      "parent_span_id": "9c8bbb5bcc38d2b1",
+      "name": "agent.attempt",
+      "start_time_unix_nano": 1797273982276286383,
+      "duration_ms": 0.111666,
+      "attributes": {
+        "attempt": 2
+      },
+      "status": "UNSET"
+    },
+    {
+      "trace_id": "104a86705f21406af13ad9eab5896b57",
+      "span_id": "9c8bbb5bcc38d2b1",
+      "parent_span_id": null,
+      "name": "controlled.readonly.retry",
+      "start_time_unix_nano": 1797273982021273216,
+      "duration_ms": 255.132917,
+      "attributes": {},
+      "status": "UNSET"
+    }
+  ]
+}

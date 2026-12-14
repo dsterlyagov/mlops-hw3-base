@@ -1,0 +1,104 @@
+name: empath
+x-app: &app
+  image: empath:0.15.2
+  build:
+    context: .
+    target: production
+  init: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+x-db: &db
+  EMPATH_DATABASE_URL: postgresql://empath:${POSTGRES_PASSWORD:-empath_local}@postgres:5432/empath
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: empath
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-empath_local}
+      POSTGRES_DB: empath
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: ["empath_db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U empath -d empath"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+  jaeger:
+    image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+    ports: ["127.0.0.1:16686:16686", "127.0.0.1:4318:4318"]
+    restart: unless-stopped
+  nimbusdesk:
+    <<: *app
+    environment:
+      EMPATH_AUTH_TOKENS: ${EMPATH_AUTH_TOKENS:-}
+      NIMBUS_DB: /var/lib/nimbusdesk/nimbus.sqlite3
+      NIMBUS_LOST_RESPONSE: ${NIMBUS_LOST_RESPONSE:-0}
+    command: [uvicorn, "empath.apps.nimbusdesk.service:app", --host, 0.0.0.0, --port, "8001", --workers, "1"]
+    volumes: ["nimbus_data:/var/lib/nimbusdesk"]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+  seed:
+    <<: *app
+    env_file: [.env]
+    environment:
+      <<: *db
+      EMPATH_CONFIG: ${EMPATH_CONFIG:-configs/nimbusdesk.yml}
+      EMPATH_INCLUDE_RESTRICTED: ${EMPATH_INCLUDE_RESTRICTED:-0}
+    command: [python, -m, empath.deployment, seed]
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: "no"
+  empath:
+    <<: *app
+    env_file: [.env]
+    environment:
+      <<: *db
+      EMPATH_CONFIG: ${EMPATH_CONFIG:-configs/nimbusdesk.yml}
+      EMPATH_OTEL: "1"
+      EMPATH_INSECURE_LOCAL: "0"
+      NIMBUS_URL: http://nimbusdesk:8001
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      nimbusdesk: {condition: service_healthy}
+      seed: {condition: service_completed_successfully}
+      jaeger: {condition: service_started}
+    healthcheck:
+      test: [CMD, python, -m, empath.deployment, ready]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+  test-db:
+    profiles: [test]
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test_only
+      POSTGRES_DB: test
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U test -d test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  tests:
+    profiles: [test]
+    image: empath-test:0.15.2
+    build: {context: ., target: test}
+    environment:
+      EMPATH_TEST_DATABASE_URL: postgresql://test:test_only@test-db:5432/test
+      EMPATH_TEST_RAG_DATABASE_URL: postgresql://test:test_only@test-db:5432/test
+      EMPATH_TEST_MEMORY_DATABASE_URL: postgresql://test:test_only@test-db:5432/test
+    depends_on:
+      test-db: {condition: service_healthy}
+volumes:
+  empath_db:
+  nimbus_data:

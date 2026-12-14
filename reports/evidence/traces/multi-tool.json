@@ -1,0 +1,297 @@
+{
+  "run": "baseline-eval",
+  "case_id": "eval-01",
+  "repeat": 1,
+  "category": "rag",
+  "step_index": 0,
+  "question": "Пройдёт ли один файл 1025 МиБ на Team?",
+  "answer": "Нет, не пройдёт.\n\n**Почему:**\n- На тарифе **Team** максимальный размер одного файла — **1024 МиБ** (граница включается, т.е. ровно 1024 МиБ — можно, 1025 МиБ — уже нет). Источник: `upload_limits`, версия 2.\n- Повторные попытки загрузки файла сверх лимита не помогут — нужно либо уменьшить размер файла (например, сжать или разбить на части), либо перейти на тариф **Business** (до 10240 МиБ на файл).\n\n**Дополнительно по вашему аккаунту (текущие данные API):**\n- Тариф: Team, регион eu.\n- Хранилище: занято 480 ГиБ из 500 ГиБ — свободно ~20 ГиБ. По объёму файл бы влез, но блокирует именно лимит на размер одного файла.\n\n**Что можно сделать:**\n1. Сжать файл (архив со сжатием) или разбить на части ≤1024 МиБ.\n2. Рассмотреть переход на Business, если такие файлы будут загружаться регулярно.\n3. Учтите, что квота хранилища почти исчерпана (96%) — скоро новые загрузки будут блокироваться независимо от размера файла (источник: `storage_quota`, версия 1).",
+  "outcome": "completed",
+  "request_id": "a71b548d-9183-429b-871b-69f65b4008bb",
+  "latency_ms": 15609.132672994747,
+  "ttft_ms": 8828.906336988439,
+  "checks": {
+    "retrieval_hit": true,
+    "retrieval_all": true,
+    "first_search_hit": true,
+    "retrieval_labeled": true,
+    "retrieval_k": 4,
+    "retrieved_ids": [
+      "api_limits",
+      "storage_quota",
+      "upload_limits",
+      "version_history"
+    ],
+    "delivered_ids": [
+      "api_limits",
+      "storage_quota",
+      "upload_limits",
+      "version_history"
+    ],
+    "invalid_sources": [],
+    "invalid_source_reasons": [],
+    "missing_tools": [],
+    "tool_evidence": [
+      {
+        "name": "get_account",
+        "outcome": "success",
+        "arguments": "{}",
+        "result": "{\"available\": true, \"error\": false, \"tenant_id\": \"aurora\", \"plan\": \"Team\", \"region\": \"eu\", \"storage_used_gib\": 480, \"storage_limit_gib\": 500}"
+      },
+      {
+        "name": "search_knowledge",
+        "outcome": "success",
+        "arguments": "{}",
+        "result": "{\"available\": true, \"error\": false}"
+      }
+    ],
+    "memory_ids": [],
+    "llm_calls": 2,
+    "tool_calls": 2,
+    "llm_errors": [],
+    "input_tokens": 6567,
+    "output_tokens": 564,
+    "cost_usd": 0.0129546,
+    "known_cost_usd": 0.0129546,
+    "cost_complete": true,
+    "trace_available": true,
+    "unverified_required_arguments": []
+  },
+  "spans": [
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "779d5bd79034f815",
+      "parent_span_id": "53a18a2b5534ab2c",
+      "missing_parent": false,
+      "name": "fastapi.dependencies",
+      "start_time_unix_nano": 1797249934510034050,
+      "duration_ms": 0.19225,
+      "attributes": {}
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "62758b2e8e07e820",
+      "parent_span_id": "53a18a2b5534ab2c",
+      "missing_parent": false,
+      "name": "fastapi.endpoint",
+      "start_time_unix_nano": 1797249934510291009,
+      "duration_ms": 7.260083,
+      "attributes": {
+        "request.id": "a71b548d-9183-429b-871b-69f65b4008bb"
+      }
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "83645135de2387b0",
+      "parent_span_id": "62758b2e8e07e820",
+      "missing_parent": false,
+      "name": "journal.claim",
+      "start_time_unix_nano": 1797249934510525550,
+      "duration_ms": 6.96875,
+      "attributes": {}
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "022a0758dd6d7cb6",
+      "parent_span_id": "fc5e6077d0fcb310",
+      "missing_parent": false,
+      "name": "embedding.local",
+      "start_time_unix_nano": 1797249934545246634,
+      "duration_ms": 420.436875,
+      "attributes": {}
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "fc5e6077d0fcb310",
+      "parent_span_id": "8e6ef1306e5cb2ad",
+      "missing_parent": false,
+      "name": "embedding.memory",
+      "start_time_unix_nano": 1797249934528657717,
+      "duration_ms": 437.551833,
+      "attributes": {}
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "8e6ef1306e5cb2ad",
+      "parent_span_id": "b98746f588bfbb66",
+      "missing_parent": false,
+      "name": "memory.search",
+      "start_time_unix_nano": 1797249934528610925,
+      "duration_ms": 458.730917,
+      "attributes": {
+        "eval.memory_ids": "[]",
+        "retrieval.count": "0"
+      }
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "b98746f588bfbb66",
+      "parent_span_id": "53a18a2b5534ab2c",
+      "missing_parent": false,
+      "name": "agent.prepare",
+      "start_time_unix_nano": 1797249934526950050,
+      "duration_ms": 1220.233126,
+      "attributes": {}
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "47f703c534e69fdb",
+      "parent_span_id": "235e55ec48510db2",
+      "missing_parent": false,
+      "name": "llm.call",
+      "start_time_unix_nano": 1797249935765328801,
+      "duration_ms": 3734.013043,
+      "attributes": {
+        "agent.attempt": "1",
+        "llm.cache_creation_tokens": "0",
+        "llm.cache_read_tokens": "2816",
+        "llm.cost_status": "estimated",
+        "llm.cost_usd": 0.0028428,
+        "llm.input_tokens": "2917",
+        "llm.model": "kimi-k3",
+        "llm.outcome": "success",
+        "llm.output_tokens": "113",
+        "prompt.version": "17a19d9c54a527807d4e23799df26c28f9e201442d238144356b64f22e4b3c77"
+      }
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "e4a064d4cb966386",
+      "parent_span_id": "235e55ec48510db2",
+      "missing_parent": false,
+      "name": "tool.call",
+      "start_time_unix_nano": 1797249939505591428,
+      "duration_ms": 19.41925,
+      "attributes": {
+        "agent.attempt": "1",
+        "eval.tool_arguments": "{}",
+        "eval.tool_result": "{\"available\": true, \"error\": false, \"tenant_id\": \"aurora\", \"plan\": \"Team\", \"region\": \"eu\", \"storage_used_gib\": 480, \"storage_limit_gib\": 500}",
+        "prompt.version": "17a19d9c54a527807d4e23799df26c28f9e201442d238144356b64f22e4b3c77",
+        "tool.name": "get_account",
+        "tool.outcome": "success"
+      }
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "5314cdb2085b2869",
+      "parent_span_id": "a244043be1fe3149",
+      "missing_parent": false,
+      "name": "embedding.local",
+      "start_time_unix_nano": 1797249939522452803,
+      "duration_ms": 373.873042,
+      "attributes": {}
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "a244043be1fe3149",
+      "parent_span_id": "2cb1be890e98424c",
+      "missing_parent": false,
+      "name": "embedding.query",
+      "start_time_unix_nano": 1797249939505418719,
+      "duration_ms": 391.472001,
+      "attributes": {}
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "2cb1be890e98424c",
+      "parent_span_id": "235e55ec48510db2",
+      "missing_parent": false,
+      "name": "rag.search",
+      "start_time_unix_nano": 1797249939505389719,
+      "duration_ms": 407.110167,
+      "attributes": {
+        "eval.delivered_sources": "[{\"document_id\": \"upload_limits\", \"version\": 2, \"chunk_id\": 0}, {\"document_id\": \"storage_quota\", \"version\": 1, \"chunk_id\": 0}, {\"document_id\": \"api_limits\", \"version\": 2, \"chunk_id\": 0}, {\"document_id\": \"version_history\", \"version\": 1, \"chunk_id\": 0}]",
+        "eval.ranked_sources": "[{\"document_id\": \"upload_limits\", \"version\": 2, \"chunk_id\": 0}, {\"document_id\": \"storage_quota\", \"version\": 1, \"chunk_id\": 0}, {\"document_id\": \"api_limits\", \"version\": 2, \"chunk_id\": 0}, {\"document_id\": \"version_history\", \"version\": 1, \"chunk_id\": 0}]",
+        "retrieval.count": "4"
+      }
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "e59d83bd2e728fe7",
+      "parent_span_id": "235e55ec48510db2",
+      "missing_parent": false,
+      "name": "tool.call",
+      "start_time_unix_nano": 1797249939503206969,
+      "duration_ms": 410.375834,
+      "attributes": {
+        "agent.attempt": "1",
+        "eval.tool_arguments": "{}",
+        "eval.tool_result": "{\"available\": true, \"error\": false}",
+        "prompt.version": "17a19d9c54a527807d4e23799df26c28f9e201442d238144356b64f22e4b3c77",
+        "tool.name": "search_knowledge",
+        "tool.outcome": "success"
+      }
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "f2f1479d83f6f8a7",
+      "parent_span_id": "235e55ec48510db2",
+      "missing_parent": false,
+      "name": "llm.call",
+      "start_time_unix_nano": 1797249939922355053,
+      "duration_ms": 10180.214699,
+      "attributes": {
+        "agent.attempt": "1",
+        "llm.cache_creation_tokens": "768",
+        "llm.cache_read_tokens": "2816",
+        "llm.cost_status": "estimated",
+        "llm.cost_usd": 0.0101118,
+        "llm.input_tokens": "3650",
+        "llm.model": "kimi-k3",
+        "llm.outcome": "success",
+        "llm.output_tokens": "451",
+        "llm.ttft_ms": 3408.791251000366,
+        "prompt.version": "17a19d9c54a527807d4e23799df26c28f9e201442d238144356b64f22e4b3c77"
+      }
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "8bbaec8b09a62cca",
+      "parent_span_id": "235e55ec48510db2",
+      "missing_parent": false,
+      "name": "journal.finish",
+      "start_time_unix_nano": 1797249950106903585,
+      "duration_ms": 5.082333,
+      "attributes": {
+        "request.outcome": "completed"
+      }
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "235e55ec48510db2",
+      "parent_span_id": "53a18a2b5534ab2c",
+      "missing_parent": false,
+      "name": "agent.attempt",
+      "start_time_unix_nano": 1797249935747399801,
+      "duration_ms": 14364.727159,
+      "attributes": {}
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "53a18a2b5534ab2c",
+      "parent_span_id": "f28893eb21bd3c81",
+      "missing_parent": false,
+      "name": "chat.request",
+      "start_time_unix_nano": 1797249934509527134,
+      "duration_ms": 15603.216284,
+      "attributes": {
+        "http.status_code": "200",
+        "request.id": "a71b548d-9183-429b-871b-69f65b4008bb",
+        "request.outcome": "completed",
+        "request.ttft_ms": 8823.185878994991
+      }
+    },
+    {
+      "trace_id": "c0995171a0c01abcac83d8ea47a0385b",
+      "span_id": "f28893eb21bd3c81",
+      "parent_span_id": null,
+      "missing_parent": false,
+      "name": "POST /chat/stream",
+      "start_time_unix_nano": 1797249934509373467,
+      "duration_ms": 15603.10116,
+      "attributes": {
+        "http.response.status_code": "200"
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "dev-08": {"0": {"get_service_status": {"service_id": "upload"}}},
+  "dev-09": {"0": {"get_ticket": {"ticket_id": "T100"}}},
+  "dev-20": {"0": {"get_ticket": {"ticket_id": "T101"}}},
+  "eval-08": {"0": {"get_service_status": {"service_id": "auth"}}},
+  "eval-09": {"0": {"get_ticket": {"ticket_id": "T200"}}},
+  "own-11": {"0": {"get_service_status": {"service_id": "upload"}}}
+}

@@ -1,0 +1,10 @@
+{
+  "planned_attempts": 24,
+  "recorded_attempts": 24,
+  "complete": true,
+  "stop_reason": null,
+  "runner_error": null,
+  "workers": 2,
+  "invocation_wall_seconds": 658.8903365419828,
+  "project_prefix": "empath-eval-20261214t140147z-9f1c83-f37294"
+}
